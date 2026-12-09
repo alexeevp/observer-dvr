@@ -100,7 +100,7 @@ notification and in the log.
 Motion alerts carry two mute buttons that turn off alerts from that camera
 only, for 1 or 8 hours. Detection and recording go on. In Telegram they are
 the **🔕 1 hour** and **🔕 8 hours** buttons under the message; in Matrix they
-are the 🕐 (1 hour) and 🕗 (8 hours) reactions on the alert text. Pressing a
+are the 🔕 (1 hour) and 🕗 (8 hours) reactions on the alert text. Pressing a
 button again replaces the earlier mute, and a confirmation with the end time
 is posted to the chat. The web UI shows the camera as muted until that time;
 turning its alerts on there ends the mute early.

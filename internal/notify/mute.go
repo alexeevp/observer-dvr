@@ -30,12 +30,12 @@ type muteOption struct {
 }
 
 var muteOptions = []muteOption{
-	{key: "1h", d: time.Hour, label: "🔕 1 hour", emoji: "🕐"},
+	{key: "1h", d: time.Hour, label: "🔕 1 hour", emoji: "🔕"},
 	{key: "8h", d: 8 * time.Hour, label: "🔕 8 hours", emoji: "🕗"},
 }
 
 const (
-	matrixMuteHint    = "React 🕐 to mute this camera for 1 hour, 🕗 for 8 hours."
+	matrixMuteHint    = "Mute 🔕 for 1 h, 🕗 - 8 h."
 	matrixCameraField = "observer.camera" // custom content field of alert messages
 	maxMatrixAlerts   = 512               // remembered alert event ids
 

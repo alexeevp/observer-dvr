@@ -144,7 +144,7 @@ func TestMatrixMuteReactions(t *testing.T) {
 		t.Fatalf("sent %d events, want text + 2 reactions", len(fm.events))
 	}
 	alert := fm.events[0]
-	if alert.Content[matrixCameraField] != "cam1" || !strings.Contains(alert.Content["body"].(string), "🕐") {
+	if alert.Content[matrixCameraField] != "cam1" || !strings.Contains(alert.Content["body"].(string), "🔕") {
 		t.Fatalf("alert content = %v", alert.Content)
 	}
 	for i, o := range muteOptions {
@@ -165,8 +165,8 @@ func TestMatrixMuteReactions(t *testing.T) {
 	n.mu.Unlock()
 	fm.mu.Lock()
 	fm.react = []matrixEvent{
-		reaction("@bot:hs", alert.EventID, "🕐"), // our own seeded reaction
-		reaction("@me:hs", "$unknown", "🕐"),     // not an alert
+		reaction("@bot:hs", alert.EventID, "🔕"), // our own seeded reaction
+		reaction("@me:hs", "$unknown", "🔕"),     // not an alert
 		reaction("@me:hs", alert.EventID, "👍"),  // not a mute key
 		reaction("@me:hs", alert.EventID, "🕗️"), // 8 hours, with a variation selector
 	}

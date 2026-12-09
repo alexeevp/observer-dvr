@@ -182,6 +182,101 @@ document.documentElement.dataset.bsTheme = matchMedia('(prefers-color-scheme: da
   </div>
 </div>
 
+<!-- Templates cloned by app.js -->
+<template id="tpl-live-tile">
+  <div class="tile">
+    <img alt="">
+    <div class="nosignal d-none">No signal</div>
+    <span class="ov ov-tl name"></span>
+    <span class="ov ov-tr rec d-none">REC</span>
+    <span class="ov ov-bl ts"></span>
+    <label class="mon form-switch" title="Motion monitoring: detection, recording and alerts"><input type="checkbox" class="form-check-input" role="switch" aria-label="Motion monitoring"><svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" fill="currentColor" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 16a2 2 0 0 0 2-2H6a2 2 0 0 0 2 2M8 1.918l-.797.161A4 4 0 0 0 4 6c0 .628-.134 2.197-.459 3.742-.16.767-.376 1.566-.663 2.258h10.244c-.287-.692-.502-1.49-.663-2.258C12.134 8.197 12 6.628 12 6a4 4 0 0 0-3.203-3.92zM14.22 12c.223.447.481.801.78 1H1c.299-.199.557-.553.78-1C2.68 10.2 3 6.88 3 6c0-2.42 1.72-4.44 4.005-4.901a1 1 0 1 1 1.99 0A5 5 0 0 1 13 6c0 .88.32 4.2 1.22 6"/></svg></label>
+  </div>
+</template>
+
+<template id="tpl-rec-tile">
+  <div class="tile" title="Play">
+    <img loading="lazy" alt="">
+    <span class="ov ov-tl cam"></span>
+    <span class="ov ov-tr dur"></span>
+    <span class="ov ov-bl ts"></span>
+    <button type="button" class="tile-del" title="Delete record" aria-label="Delete record"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 5.5A.5.5 0 0 1 6 6v6a.5.5 0 0 1-1 0V6a.5.5 0 0 1 .5-.5m2.5 0a.5.5 0 0 1 .5.5v6a.5.5 0 0 1-1 0V6a.5.5 0 0 1 .5-.5m3 .5a.5.5 0 0 0-1 0v6a.5.5 0 0 0 1 0z"/><path d="M14.5 3a1 1 0 0 1-1 1H13v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V4h-.5a1 1 0 0 1-1-1V2a1 1 0 0 1 1-1H6a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1h3.5a1 1 0 0 1 1 1zM4.118 4 4 4.059V13a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1V4.059L11.882 4zM2.5 3h11V2h-11z"/></svg></button>
+  </div>
+</template>
+
+<template id="tpl-camera">
+  <div class="card mb-3">
+    <div class="card-header d-flex align-items-center gap-2">
+      <input class="form-control fw-semibold title" maxlength="64" aria-label="Camera title" style="max-width: 28rem">
+      <span class="badge online"></span>
+      <span class="badge text-bg-warning paused d-none" title="Turn it back on in the Live tab">Monitoring off</span>
+    </div>
+    <div class="card-body">
+      <dl class="row small mb-3">
+        <dt class="col-sm-3 col-lg-2">Camera Device</dt><dd class="col-sm-9 col-lg-10 font-monospace text-break dev"></dd>
+        <dt class="col-sm-3 col-lg-2">Camera Type</dt><dd class="col-sm-9 col-lg-10 type"></dd>
+        <dt class="col-sm-3 col-lg-2 text-danger err d-none">Error</dt><dd class="col-sm-9 col-lg-10 text-danger err err-text d-none"></dd>
+      </dl>
+      <div class="row g-4">
+        <div class="col-lg-6 d-flex flex-column gap-3">
+          <div>
+            <label class="form-label mb-1">Frame Rate: <b class="fps-val"></b></label>
+            <input type="range" class="form-range fps" step="1">
+            <div class="d-flex justify-content-between small text-secondary fps-ticks"></div>
+          </div>
+          <div>
+            <label class="form-label mb-1">Resolution</label>
+            <select class="form-select res"></select>
+          </div>
+          <div>
+            <div class="form-check form-switch">
+              <input class="form-check-input auto" type="checkbox">
+              <label class="form-check-label">AutoBrightness</label>
+            </div>
+            <div class="br-box mt-2">
+              <label class="form-label mb-1">Brightness: <b class="br-val"></b></label>
+              <input type="range" class="form-range br" min="0" max="100" step="1">
+              <div class="form-text no-br d-none">This camera has no brightness control.</div>
+            </div>
+          </div>
+          <div>
+            <label class="form-label mb-1">Motion threshold, %</label>
+            <input type="number" class="form-control mp" step="0.1">
+            <div class="form-text">Share of the detection area (the zones, or the whole frame without zones) that must change to raise an alert. 1–2% suits most scenes.</div>
+          </div>
+          <div>
+            <label class="form-label mb-1">Sensitivity: <b class="sens-val"></b></label>
+            <input type="range" class="form-range sens" min="5" max="100" step="1">
+            <div class="form-text">Brightness change (0–255) for a pixel to count as changed. Lower values are more sensitive.</div>
+          </div>
+          <div>
+            <label class="form-label mb-1">Motion analysis</label>
+            <select class="form-select afps"></select>
+            <div class="form-text">How often frames are checked for motion. Each check costs one JPEG decode, the main CPU cost.</div>
+          </div>
+        </div>
+        <div class="col-lg-6">
+          <label class="form-label mb-1">Detection zones</label>
+          <div class="zone-editor"><img alt=""><div class="zone-layer" title="Drag to add a zone"></div></div>
+          <div class="d-flex flex-wrap gap-2 align-items-center mt-1" style="max-width: 640px">
+            <span class="form-text m-0 zone-hint"></span>
+            <button type="button" class="btn btn-sm btn-outline-secondary ms-auto zone-clear">Clear zones</button>
+          </div>
+        </div>
+      </div>
+      <button class="btn btn-primary mt-3 save-cam">Save</button>
+    </div>
+  </div>
+</template>
+
+<template id="tpl-zone">
+  <div class="zone"><button type="button" class="zone-del">×</button></div>
+</template>
+
+<template id="tpl-log-row">
+  <div><span class="lt"></span> <span class="lv"></span> <span class="msg"></span></div>
+</template>
+
 <script src="/static/bootstrap.bundle.min.js"></script>
 <script src="/static/app.js"></script>
 </body>

@@ -21,8 +21,11 @@ function fmtBytes(b) {
   while (b >= 1024 && i < u.length - 1) { b /= 1024; i++; }
   return `${b.toFixed(i ? 1 : 0)} ${u[i]}`;
 }
-function esc(s) {
-  return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+// tpl clones the first element of a <template> in index.html.
+function tpl(id) { return $(`#${id}`).content.firstElementChild.cloneNode(true); }
+// fillSelect replaces a select's options with [value, text] pairs.
+function fillSelect(sel, items, selected) {
+  sel.replaceChildren(...items.map(([v, t]) => new Option(t, v, false, String(v) === String(selected))));
 }
 function frameName(ms) { return `${pad(ms, 13)}.jpg`; }
 
@@ -89,7 +92,6 @@ function zoneArea(zones) {
 }
 
 // ---------- Live ----------
-const MON_TOGGLE = '<label class="mon form-switch" title="Motion monitoring: detection, recording and alerts"><input type="checkbox" class="form-check-input" role="switch" aria-label="Motion monitoring"><svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" fill="currentColor" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 16a2 2 0 0 0 2-2H6a2 2 0 0 0 2 2M8 1.918l-.797.161A4 4 0 0 0 4 6c0 .628-.134 2.197-.459 3.742-.16.767-.376 1.566-.663 2.258h10.244c-.287-.692-.502-1.49-.663-2.258C12.134 8.197 12 6.628 12 6a4 4 0 0 0-3.203-3.92zM14.22 12c.223.447.481.801.78 1H1c.299-.199.557-.553.78-1C2.68 10.2 3 6.88 3 6c0-2.42 1.72-4.44 4.005-4.901a1 1 0 1 1 1.99 0A5 5 0 0 1 13 6c0 .88.32 4.2 1.22 6"/></svg></label>';
 
 const Live = {
   cams: [],
@@ -163,12 +165,8 @@ const Live = {
     for (const c of this.cams) {
       let el = this.tiles.get(c.id);
       if (!el) {
-        el = document.createElement('div');
-        el.className = 'tile';
+        el = tpl('tpl-live-tile');
         el.dataset.id = c.id;
-        el.innerHTML = '<img alt=""><div class="nosignal d-none">No signal</div>' +
-          '<span class="ov ov-tl name"></span><span class="ov ov-tr rec d-none">REC</span>' +
-          '<span class="ov ov-bl ts"></span>' + MON_TOGGLE;
         el.addEventListener('click', () => { this.full = c.id; this.render(); });
         this.bindToggle(el);
         this.tiles.set(c.id, el);
@@ -241,9 +239,6 @@ const Live = {
 };
 
 // ---------- Records ----------
-const TRASH_ICON = '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" viewBox="0 0 16 16" aria-hidden="true">' +
-  '<path d="M5.5 5.5A.5.5 0 0 1 6 6v6a.5.5 0 0 1-1 0V6a.5.5 0 0 1 .5-.5m2.5 0a.5.5 0 0 1 .5.5v6a.5.5 0 0 1-1 0V6a.5.5 0 0 1 .5-.5m3 .5a.5.5 0 0 0-1 0v6a.5.5 0 0 0 1 0z"/>' +
-  '<path d="M14.5 3a1 1 0 0 1-1 1H13v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V4h-.5a1 1 0 0 1-1-1V2a1 1 0 0 1 1-1H6a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1h3.5a1 1 0 0 1 1 1zM4.118 4 4 4.059V13a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1V4.059L11.882 4zM2.5 3h11V2h-11z"/></svg>';
 
 const Records = {
   limit: 60,
@@ -316,20 +311,21 @@ const Records = {
   fillCameraSelect() {
     const sel = $('#rec-camera');
     const cur = sel.value;
-    sel.innerHTML = '<option value="">All cameras</option>' +
-      [...this.knownCams].map(([id, t]) => `<option value="${esc(id)}">${esc(t)}</option>`).join('');
-    sel.value = cur;
+    fillSelect(sel, [['', 'All cameras'], ...this.knownCams], cur);
   },
   renderGrid() {
     const grid = $('#rec-grid');
-    grid.innerHTML = this.items.map(r => `
-      <div class="tile" data-id="${esc(r.id)}" title="Play">
-        <img loading="lazy" alt="" src="/api/records/${encodeURIComponent(r.id)}/thumb?v=${r.done ? 1 : 0}">
-        <span class="ov ov-tl">${esc(r.camera)}</span>
-        <span class="ov ov-tr ${r.done ? '' : 'rec'}">${r.done ? fmtDur(r.end - r.start) : 'REC'}</span>
-        <span class="ov ov-bl">${fmtTime(r.alertAt || r.start)}</span>
-        ${r.done ? `<button type="button" class="tile-del" title="Delete record" aria-label="Delete record">${TRASH_ICON}</button>` : ''}
-      </div>`).join('');
+    grid.replaceChildren(...this.items.map(r => {
+      const el = tpl('tpl-rec-tile');
+      el.dataset.id = r.id;
+      $('img', el).src = `/api/records/${encodeURIComponent(r.id)}/thumb?v=${r.done ? 1 : 0}`;
+      $('.cam', el).textContent = r.camera;
+      $('.dur', el).textContent = r.done ? fmtDur(r.end - r.start) : 'REC';
+      $('.dur', el).classList.toggle('rec', !r.done);
+      $('.ts', el).textContent = fmtTime(r.alertAt || r.start);
+      if (!r.done) $('.tile-del', el).remove();
+      return el;
+    }));
     $$('.tile', grid).forEach(el => el.addEventListener('click', () => this.open(el.dataset.id)));
     $$('.tile-del', grid).forEach(btn => btn.addEventListener('click', e => {
       e.stopPropagation();
@@ -479,87 +475,62 @@ const Settings = {
     const box = $('#set-cameras');
     $('#set-nocams').classList.toggle('d-none', cams.length > 0);
     const st = this.status;
-    box.innerHTML = cams.map(c => {
-      const s = c.settings;
-      const cur = `${c.width}x${c.height}`;
-      const res = (c.resolutions.length ? c.resolutions : [cur])
-        .map(r => `<option ${r === cur ? 'selected' : ''}>${esc(r)}</option>`).join('');
-      const dev = c.node ? `${c.device} → ${c.node}` : c.device;
-      return `
-      <div class="card mb-3" data-id="${esc(c.id)}">
-        <div class="card-header d-flex align-items-center gap-2">
-          <input class="form-control fw-semibold title" value="${esc(s.title)}" maxlength="64" aria-label="Camera title" style="max-width: 28rem">
-          <span class="badge ${c.online ? 'text-bg-success' : 'text-bg-secondary'}">${c.online ? 'Online' : 'Offline'}</span>
-          ${s.paused ? '<span class="badge text-bg-warning" title="Turn it back on in the Live tab">Monitoring off</span>' : ''}
-        </div>
-        <div class="card-body">
-          <dl class="row small mb-3">
-            <dt class="col-sm-3 col-lg-2">Camera Device</dt><dd class="col-sm-9 col-lg-10 font-monospace text-break">${esc(dev)}</dd>
-            <dt class="col-sm-3 col-lg-2">Camera Type</dt><dd class="col-sm-9 col-lg-10">${esc(c.type)}${c.format ? ` · ${esc(c.format)} ${esc(cur)}` : ''}</dd>
-            ${c.error ? `<dt class="col-sm-3 col-lg-2 text-danger">Error</dt><dd class="col-sm-9 col-lg-10 text-danger">${esc(c.error)}</dd>` : ''}
-          </dl>
-          <div class="row g-3">
-            <div class="col-md-6">
-              <label class="form-label mb-1">Frame Rate: <b class="fps-val">${s.fps} fps</b></label>
-              <input type="range" class="form-range fps" min="${st.minFPS}" max="${st.maxFPS}" step="1" value="${s.fps}">
-              <div class="d-flex justify-content-between small text-secondary">${Array.from({ length: st.maxFPS - st.minFPS + 1 }, (_, i) => `<span>${i + st.minFPS}</span>`).join('')}</div>
-            </div>
-            <div class="col-md-6">
-              <label class="form-label mb-1">Resolution</label>
-              <select class="form-select res">${res}</select>
-            </div>
-            <div class="col-md-6">
-              <div class="form-check form-switch mt-md-4">
-                <input class="form-check-input auto" type="checkbox" id="auto-${esc(c.id)}" ${s.autoBrightness ? 'checked' : ''}>
-                <label class="form-check-label" for="auto-${esc(c.id)}">AutoBrightness</label>
-              </div>
-            </div>
-            <div class="col-md-6">
-              <label class="form-label mb-1">Brightness: <b class="br-val">${s.brightness}%</b></label>
-              <input type="range" class="form-range br" min="0" max="100" step="1" value="${s.brightness}">
-              ${c.hasBrightness ? '' : '<div class="form-text">This camera has no brightness control.</div>'}
-            </div>
-            <div class="col-md-6">
-              <label class="form-label mb-1">Motion threshold, %</label>
-              <input type="number" class="form-control mp" min="${st.minMotionPercent}" max="${st.maxMotionPercent}" step="0.1" value="${s.motionPercent}">
-              <div class="form-text">Share of the detection area (the zones, or the whole frame without zones) that must change to raise an alert. 1–2% suits most scenes.</div>
-            </div>
-            <div class="col-md-6">
-              <label class="form-label mb-1">Sensitivity: <b class="sens-val">${s.sensitivity}</b></label>
-              <input type="range" class="form-range sens" min="5" max="100" step="1" value="${s.sensitivity}">
-              <div class="form-text">Brightness change (0–255) for a pixel to count as changed. Lower values are more sensitive.</div>
-            </div>
-            <div class="col-md-6">
-              <label class="form-label mb-1">Motion analysis</label>
-              <select class="form-select afps">${Array.from({ length: st.maxAnalysisFPS }, (_, i) => i + 1)
-                .map(v => `<option value="${v}" ${v === s.analysisFps ? 'selected' : ''}>${v} frame${v > 1 ? 's' : ''} per second</option>`).join('')}</select>
-              <div class="form-text">How often frames are checked for motion. Each check costs one JPEG decode, the main CPU cost.</div>
-            </div>
-            <div class="col-12">
-              <label class="form-label mb-1">Detection zones</label>
-              <div class="zone-editor"><img alt=""><div class="zone-layer" title="Drag to add a zone"></div></div>
-              <div class="d-flex flex-wrap gap-2 align-items-center mt-1" style="max-width: 640px">
-                <span class="form-text m-0 zone-hint"></span>
-                <button type="button" class="btn btn-sm btn-outline-secondary ms-auto zone-clear">Clear zones</button>
-              </div>
-            </div>
-          </div>
-          <button class="btn btn-primary mt-3 save-cam">Save</button>
-        </div>
-      </div>`;
-    }).join('');
+    box.replaceChildren(...cams.map(c => this.cameraCard(c, st)));
+  },
+  cameraCard(c, st) {
+    const s = c.settings;
+    const card = tpl('tpl-camera');
+    const cur = `${c.width}x${c.height}`;
+    const set = (sel, v) => { $(sel, card).textContent = v; };
+    card.dataset.id = c.id;
+    $('.title', card).value = s.title;
+    const online = $('.online', card);
+    online.textContent = c.online ? 'Online' : 'Offline';
+    online.classList.add(c.online ? 'text-bg-success' : 'text-bg-secondary');
+    $('.paused', card).classList.toggle('d-none', !s.paused);
+    set('.dev', c.node ? `${c.device} → ${c.node}` : c.device);
+    set('.type', c.format ? `${c.type} · ${c.format} ${cur}` : c.type);
+    if (c.error) {
+      $$('.err', card).forEach(el => el.classList.toggle('d-none', false));
+      set('.err-text', c.error);
+    }
 
-    $$('.card[data-id]', box).forEach(card => {
-      const cam = cams.find(c => c.id === card.dataset.id);
-      const syncBr = () => { $('.br', card).disabled = $('.auto', card).checked || !cam.hasBrightness; };
-      syncBr();
-      $('.auto', card).addEventListener('change', syncBr);
-      $('.fps', card).addEventListener('input', e => { $('.fps-val', card).textContent = `${e.target.value} fps`; });
-      $('.br', card).addEventListener('input', e => { $('.br-val', card).textContent = `${e.target.value}%`; });
-      $('.sens', card).addEventListener('input', e => { $('.sens-val', card).textContent = e.target.value; });
-      $('.save-cam', card).addEventListener('click', () => this.saveCamera(card));
-      this.initZones(card, cam);
-    });
+    const fps = $('.fps', card);
+    Object.assign(fps, { min: st.minFPS, max: st.maxFPS, value: s.fps });
+    set('.fps-val', `${s.fps} fps`);
+    $('.fps-ticks', card).replaceChildren(...Array.from({ length: st.maxFPS - st.minFPS + 1 }, (_, i) => {
+      const t = document.createElement('span');
+      t.textContent = i + st.minFPS;
+      return t;
+    }));
+    fillSelect($('.res', card), (c.resolutions.length ? c.resolutions : [cur]).map(r => [r, r]), cur);
+
+    const auto = $('.auto', card), br = $('.br', card);
+    auto.id = `auto-${c.id}`;
+    $('label', auto.parentElement).htmlFor = auto.id;
+    auto.checked = s.autoBrightness;
+    br.value = s.brightness;
+    set('.br-val', `${s.brightness}%`);
+    $('.no-br', card).classList.toggle('d-none', c.hasBrightness);
+
+    Object.assign($('.mp', card), { min: st.minMotionPercent, max: st.maxMotionPercent, value: s.motionPercent });
+    $('.sens', card).value = s.sensitivity;
+    set('.sens-val', s.sensitivity);
+    fillSelect($('.afps', card), Array.from({ length: st.maxAnalysisFPS }, (_, i) => i + 1)
+      .map(v => [v, `${v} frame${v > 1 ? 's' : ''} per second`]), s.analysisFps);
+
+    const syncBr = () => {
+      $('.br-box', card).classList.toggle('d-none', auto.checked);
+      br.disabled = auto.checked || !c.hasBrightness;
+    };
+    syncBr();
+    auto.addEventListener('change', syncBr);
+    fps.addEventListener('input', e => set('.fps-val', `${e.target.value} fps`));
+    br.addEventListener('input', e => set('.br-val', `${e.target.value}%`));
+    $('.sens', card).addEventListener('input', e => set('.sens-val', e.target.value));
+    $('.save-cam', card).addEventListener('click', () => this.saveCamera(card));
+    this.initZones(card, c);
+    return card;
   },
   // Zone editor: drag on the frame to add a rectangle, × removes one.
   // Zones are stored in frame-relative coordinates (0..1).
@@ -568,8 +539,14 @@ const Settings = {
     const editor = $('.zone-editor', card), layer = $('.zone-layer', card), img = $('img', editor);
     card._zones = (cam.settings.zones || []).map(z => ({ ...z }));
     const render = () => {
-      layer.innerHTML = card._zones.map((z, i) => `<div class="zone" style="left:${z.x * 100}%;top:${z.y * 100}%;width:${z.w * 100}%;height:${z.h * 100}%">` +
-        `<button type="button" class="zone-del" data-i="${i}" aria-label="Remove zone ${i + 1}">×</button></div>`).join('');
+      layer.replaceChildren(...card._zones.map((z, i) => {
+        const el = tpl('tpl-zone');
+        Object.assign(el.style, { left: `${z.x * 100}%`, top: `${z.y * 100}%`, width: `${z.w * 100}%`, height: `${z.h * 100}%` });
+        const del = $('.zone-del', el);
+        del.dataset.i = i;
+        del.setAttribute('aria-label', `Remove zone ${i + 1}`);
+        return el;
+      }));
       const n = card._zones.length;
       $('.zone-hint', card).textContent = n
         ? `${n} zone${n > 1 ? 's' : ''}, ${zoneArea(card._zones).toFixed(1)}% of the frame. Motion outside the zones is ignored.` +
@@ -669,14 +646,14 @@ const Logs = {
   lastId: 0,
   init() {
     $('#log-level').addEventListener('change', () => this.reset());
-    $('#log-clear').addEventListener('click', () => { $('#log-box').innerHTML = ''; });
+    $('#log-clear').addEventListener('click', () => { $('#log-box').replaceChildren(); });
     $('#log-auto').addEventListener('change', () => this.schedule());
   },
   enter() { this.reset(); },
   leave() { clearInterval(this.timer); },
   reset() {
     this.lastId = 0;
-    $('#log-box').innerHTML = '';
+    $('#log-box').replaceChildren();
     this.fetch();
     this.schedule();
   },
@@ -693,11 +670,15 @@ const Logs = {
       if (!rows.length) return;
       const box = $('#log-box');
       const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
-      const html = rows.map(e => {
-        const t = fmtTime(Date.parse(e.time));
-        return `<div><span class="lt">${t}</span> <span class="lv lv-${e.level}">${e.level}</span> ${esc(e.message)}</div>`;
-      }).join('');
-      box.insertAdjacentHTML('beforeend', html);
+      box.append(...rows.map(e => {
+        const el = tpl('tpl-log-row');
+        $('.lt', el).textContent = fmtTime(Date.parse(e.time));
+        const lv = $('.lv', el);
+        lv.textContent = e.level;
+        lv.classList.add(`lv-${e.level}`);
+        $('.msg', el).textContent = e.message;
+        return el;
+      }));
       while (box.childElementCount > 2000) box.firstElementChild.remove();
       this.lastId = rows[rows.length - 1].id;
       if (atBottom) box.scrollTop = box.scrollHeight;

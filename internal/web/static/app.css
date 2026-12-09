@@ -107,14 +107,18 @@
 .tile-del:disabled { opacity: .5; cursor: default; }
 .mon {
   position: absolute;
+  top: 6px;
   right: 6px;
-  bottom: 6px;
   display: flex;
   gap: 2px;
   padding: 2px;
   border-radius: 6px;
   background: rgba(0, 0, 0, .6);
 }
+/* REC sits left of the eye and bell buttons, the name leaves room for them. */
+#tab-live .ov.rec { top: 11px; right: 80px; }
+#tab-live .ov.name { max-width: calc(100% - 92px); }
+#tab-live :has(> .rec:not(.d-none)) > .ov.name { max-width: calc(100% - 134px); }
 .mon-btn {
   display: flex;
   align-items: center;

@@ -439,6 +439,12 @@ const Settings = {
               <input type="range" class="form-range sens" min="5" max="100" step="1" value="${s.sensitivity}">
               <div class="form-text">Brightness change (0–255) for a pixel to count as changed. Lower values are more sensitive.</div>
             </div>
+            <div class="col-md-6">
+              <label class="form-label mb-1">Motion analysis</label>
+              <select class="form-select afps">${Array.from({ length: st.maxAnalysisFPS }, (_, i) => i + 1)
+                .map(v => `<option value="${v}" ${v === s.analysisFps ? 'selected' : ''}>${v} frame${v > 1 ? 's' : ''} per second</option>`).join('')}</select>
+              <div class="form-text">How often frames are checked for motion. Each check costs one JPEG decode, the main CPU cost.</div>
+            </div>
           </div>
           <button class="btn btn-primary mt-3 save-cam">Save</button>
         </div>
@@ -467,6 +473,7 @@ const Settings = {
       height: h || 0,
       motionPixels: Number($('.mp', card).value),
       sensitivity: Number($('.sens', card).value),
+      analysisFps: Number($('.afps', card).value),
     };
     if (!body.title) { toast('Enter a camera title', false); return; }
     try {

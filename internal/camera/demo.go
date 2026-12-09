@@ -43,11 +43,14 @@ func (w *worker) demoSession(ctx context.Context) error {
 	}
 	t0 := time.Now().Add(-phase)
 	period := time.Second / time.Duration(cs.FPS)
-	return w.loop(ctx, cs.FPS, func() ([]byte, error) {
+	return w.loop(ctx, cs.FPS, func(want func() bool) ([]byte, error) {
 		select {
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		case <-time.After(period):
+		}
+		if !want() {
+			return nil, nil
 		}
 		s := w.settings()
 		base := 60

@@ -425,8 +425,10 @@ func (d *Device) Start(n int) error {
 	return nil
 }
 
-// ReadFrame waits for the next frame and returns a copy of its data.
-func (d *Device) ReadFrame(timeout time.Duration) ([]byte, error) {
+// ReadFrame waits for the next frame. If want is not nil and returns false,
+// the buffer is handed back to the driver untouched and ReadFrame returns
+// (nil, nil); otherwise it returns a copy of the frame data.
+func (d *Device) ReadFrame(timeout time.Duration, want func() bool) ([]byte, error) {
 	deadline := time.Now().Add(timeout)
 	for {
 		left := time.Until(deadline)
@@ -453,6 +455,12 @@ func (d *Device) ReadFrame(timeout time.Duration) ([]byte, error) {
 				continue
 			}
 			return nil, fmt.Errorf("VIDIOC_DQBUF: %w", err)
+		}
+		if want != nil && !want() {
+			if err := ioctl(d.fd, vidiocQBuf, unsafe.Pointer(&b)); err != nil {
+				return nil, fmt.Errorf("VIDIOC_QBUF: %w", err)
+			}
+			return nil, nil
 		}
 		var data []byte
 		if int(b.Index) < len(d.bufs) && int(b.BytesUsed) <= len(d.bufs[b.Index]) {

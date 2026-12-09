@@ -19,10 +19,9 @@ import (
 )
 
 const (
-	detectEvery   = 500 * time.Millisecond // motion analysis rate
-	warmup        = 4 * time.Second        // ignore motion after (re)start while exposure settles
-	controlSettle = 3 * time.Second        // ignore motion after brightness changes
-	maxMisses     = 5                      // seconds without frames before reconnecting
+	warmup        = 4 * time.Second // ignore motion after (re)start while exposure settles
+	controlSettle = 3 * time.Second // ignore motion after brightness changes
+	maxMisses     = 5               // seconds without frames before reconnecting
 	retryDelay    = 3 * time.Second
 )
 
@@ -278,9 +277,9 @@ func (w *worker) session(ctx context.Context) error {
 
 	yuyv := pix == v4l2.PixFmtYUYV
 	sz := dev.Size
-	return w.loop(ctx, cs.FPS, func() ([]byte, error) {
-		data, err := dev.ReadFrame(time.Second)
-		if err != nil {
+	return w.loop(ctx, cs.FPS, func(want func() bool) ([]byte, error) {
+		data, err := dev.ReadFrame(time.Second, want)
+		if err != nil || data == nil {
 			return nil, err
 		}
 		if yuyv {
@@ -336,11 +335,23 @@ func (w *worker) applyControlsLive() {
 }
 
 // loop reads frames, throttles them to the configured rate and processes them.
-func (w *worker) loop(ctx context.Context, fps int, read func() ([]byte, error)) error {
+// read must call want for every frame the camera delivers and return
+// (nil, nil) without further work when want returns false. Cameras often
+// stream faster than requested (many cannot go below 5-30 fps), so surplus
+// frames are dropped before they are copied or converted.
+func (w *worker) loop(ctx context.Context, fps int, read func(want func() bool) ([]byte, error)) error {
 	w.det.Reset()
 	w.warmupUntil = time.Now().Add(warmup)
 	interval := time.Second / time.Duration(fps)
 	var last time.Time
+	want := func() bool {
+		now := time.Now()
+		if !last.IsZero() && now.Sub(last) < interval*9/10 {
+			return false
+		}
+		last = now
+		return true
+	}
 	misses := 0
 	for {
 		if ctx.Err() != nil {
@@ -351,7 +362,7 @@ func (w *worker) loop(ctx context.Context, fps int, read func() ([]byte, error))
 			return errRestart
 		default:
 		}
-		data, err := read()
+		data, err := read(want)
 		if errors.Is(err, v4l2.ErrTimeout) {
 			misses++
 			if misses >= maxMisses {
@@ -363,12 +374,10 @@ func (w *worker) loop(ctx context.Context, fps int, read func() ([]byte, error))
 			return err
 		}
 		misses = 0
-		now := time.Now()
-		if !last.IsZero() && now.Sub(last) < interval*9/10 {
-			continue
+		if data == nil {
+			continue // surplus frame, dropped
 		}
-		last = now
-		w.handle(Frame{Time: now, JPEG: data})
+		w.handle(Frame{Time: last, JPEG: data})
 	}
 }
 
@@ -381,6 +390,9 @@ func (w *worker) handle(f Frame) {
 	}
 	changed, analysed := 0, false
 	var img image.Image
+	// 10% tolerance: frames arrive with jitter, and a strict comparison would
+	// skip every other frame when the analysis rate equals the frame rate.
+	detectEvery := time.Second / time.Duration(cs.AnalysisFPS) * 9 / 10
 	if f.Time.After(w.warmupUntil) && f.Time.Sub(w.lastDetect) >= detectEvery {
 		w.lastDetect = f.Time
 		im, err := jpeg.Decode(bytes.NewReader(f.JPEG))

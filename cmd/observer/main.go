@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/http/pprof"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -53,6 +54,7 @@ func run() error {
 	dataDir := flag.String("data", "", "data directory, overrides the config")
 	debug := flag.Bool("debug", false, "enable debug logging")
 	demo := flag.Bool("demo", false, "use two synthetic cameras instead of USB devices")
+	pprofAddr := flag.String("pprof", "", "serve Go profiling data on this address, e.g. 127.0.0.1:6060 (off by default)")
 	flag.Parse()
 
 	level := slog.LevelInfo
@@ -97,6 +99,10 @@ func run() error {
 		close(camsDone)
 	}()
 
+	if *pprofAddr != "" {
+		startPprof(*pprofAddr, log)
+	}
+
 	srv := &web.Server{
 		Cfg: cfg, Cams: cams, Recs: recs, Notify: n, Logs: buf, Log: log,
 		Version: version, Started: time.Now(),
@@ -133,6 +139,23 @@ func run() error {
 	}
 	log.Info("stopped")
 	return nil
+}
+
+// startPprof serves runtime profiles on a separate listener so they are
+// never exposed through the web UI port.
+func startPprof(addr string, log *slog.Logger) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/debug/pprof/", pprof.Index)
+	mux.HandleFunc("/debug/pprof/cmdline", pprof.Cmdline)
+	mux.HandleFunc("/debug/pprof/profile", pprof.Profile)
+	mux.HandleFunc("/debug/pprof/symbol", pprof.Symbol)
+	mux.HandleFunc("/debug/pprof/trace", pprof.Trace)
+	go func() {
+		log.Warn("profiling endpoint enabled", "addr", addr)
+		if err := http.ListenAndServe(addr, mux); err != nil {
+			log.Error("profiling endpoint failed", "err", err)
+		}
+	}()
 }
 
 // hashPassword reads a password from stdin and prints its hash.

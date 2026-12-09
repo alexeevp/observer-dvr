@@ -24,6 +24,7 @@ const (
 	MaxFPS          = 5
 	DefaultFPS      = 2
 	MaxMotionPixels = 160 * 120
+	MaxAnalysisFPS  = 2
 )
 
 // Camera holds per-camera settings, keyed by the stable device key.
@@ -36,6 +37,7 @@ type Camera struct {
 	Height         int    `json:"height"`
 	MotionPixels   int    `json:"motionPixels"` // changed pixels (of 160x120) that trigger an alert
 	Sensitivity    int    `json:"sensitivity"`  // per-pixel brightness delta, 1..255
+	AnalysisFPS    int    `json:"analysisFps"`  // frames per second decoded for motion detection, 1..2
 }
 
 // Telegram notification settings.
@@ -105,6 +107,7 @@ func DefaultCamera(title string) Camera {
 		Brightness:     50,
 		MotionPixels:   300,
 		Sensitivity:    25,
+		AnalysisFPS:    1,
 	}
 }
 
@@ -125,6 +128,7 @@ func (c *Camera) Normalize() {
 	c.Brightness = clamp(c.Brightness, 0, 100)
 	c.MotionPixels = clamp(c.MotionPixels, 1, MaxMotionPixels)
 	c.Sensitivity = clamp(c.Sensitivity, 1, 255)
+	c.AnalysisFPS = clamp(c.AnalysisFPS, 1, MaxAnalysisFPS)
 	if c.Width < 0 || c.Height < 0 {
 		c.Width, c.Height = 0, 0
 	}

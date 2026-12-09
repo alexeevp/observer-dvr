@@ -16,7 +16,7 @@ Telegram and/or Matrix. Everything is managed from a web UI on port **54654**.
 | Stage | Details |
 |---|---|
 | Capture | Each camera is read directly through V4L2. MJPEG is preferred, so frames arrive already compressed and cost almost no CPU. Cameras that only offer YUYV are encoded to JPEG. The frame rate is 1–5 fps per camera. |
-| Detection | Twice a second a frame is decoded and reduced to a 160×120 grayscale grid. A pixel counts as changed when its brightness differs from the previous grid by more than **Sensitivity**, after removing the global brightness shift (so auto exposure does not trigger alerts). Motion is reported when the number of changed pixels reaches **Motion threshold**. Detection pauses for a few seconds after a camera starts or its brightness changes. |
+| Detection | Once a second (configurable: twice) a frame is decoded and reduced to a 160×120 grayscale grid. A pixel counts as changed when its brightness differs from the previous grid by more than **Sensitivity**, after removing the global brightness shift (so auto exposure does not trigger alerts). Motion is reported when the number of changed pixels reaches **Motion threshold**. Detection pauses for a few seconds after a camera starts or its brightness changes. |
 | Recording | The last 5 seconds of frames are always kept in memory. When motion starts they are written to disk together with the following frames, until there has been no motion for 5 seconds. Incidents longer than 10 minutes are split. Every frame is a separate JPEG file, so a power loss loses at most one frame. |
 | Alerts | The first frame of an incident is sent to every configured messenger. **Alert cooldown** limits alerts from one camera; incidents are still recorded during the cooldown. Every alert is also written to the log with the custom `ALERT` level, which is how alerts are visible when no messenger is configured. |
 | Retention | The oldest records are deleted when the total size exceeds the limit, when they are older than the configured number of days, or when less than 1 GB of disk space is left. |
@@ -26,9 +26,15 @@ Telegram and/or Matrix. Everything is managed from a web UI on port **54654**.
 The whole process typically stays within a few percent of one CPU core and
 a few tens of MB of RAM: in demo mode, two cameras (including software JPEG
 encoding of the synthetic frames) used 4.5 % CPU and 22 MB RSS. Real MJPEG
-cameras need no encoding; the main costs are decoding two frames per second
-per camera for detection and the 5‑second pre‑roll buffer (up to ~4 MB per
-camera at 1280×720, 5 fps). Disk usage while recording is
+cameras need no encoding. The main CPU cost is decoding JPEG frames for
+motion detection: a 1280×720 frame takes 6 ms on an Apple M2 (2 ms at
+640×480) and an estimated 12–18 ms on a Core i5, while downscaling and
+comparing take under 0.3 ms. One analysed
+frame per second costs roughly 1.5–2 % of a core per 720p camera; two per
+second doubles that. Frames a camera sends above the configured frame rate
+are handed back to the driver without being copied or processed. Memory is
+dominated by the 5‑second pre‑roll buffer (up to ~4 MB per camera at
+1280×720, 5 fps). Disk usage while recording is
 roughly 80–150 KB per frame at 1280×720: about 0.6 GB per hour of motion at
 2 fps and 1.5 GB per hour at 5 fps. Nothing is written while the scene is
 static.
@@ -60,6 +66,7 @@ static.
 | Resolution | Sizes reported by the camera for the selected format. 1280×720 is chosen by default when available. |
 | Motion threshold | Number of changed pixels out of 19,200 (160×120) that starts an incident. 300 (about 1.5 % of the frame) is a good start; increase it if trees or rain cause alerts. |
 | Sensitivity | Brightness change (0–255) a pixel needs to count as changed. Lower is more sensitive. 20–30 suits most cameras; raise it for noisy cameras at night. |
+| Motion analysis | Frames checked for motion per second: 1 (default) or 2. Two catch objects that cross the whole view in under a second, at twice the CPU cost. |
 
 Settings are stored per camera, keyed by the stable `/dev/v4l/by-id` name,
 so they survive reconnects and changes of `/dev/videoN` numbers. Two
@@ -159,10 +166,46 @@ Remove Observer completely:
 sudo systemctl disable --now observer && sudo rm -rf /usr/local/bin/observer /etc/observer /var/lib/observer /etc/systemd/system/observer.service && sudo userdel observer
 ```
 
+### Profiling
+
+To see where CPU time goes, enable the Go profiler on localhost only:
+
+```bash
+sudo systemctl edit observer
+```
+
+Add these lines in the editor and save:
+
+```
+[Service]
+ExecStart=
+ExecStart=/usr/local/bin/observer -config /etc/observer/config.json -pprof 127.0.0.1:6060
+```
+
+```bash
+sudo systemctl restart observer
+```
+
+On your machine, open a tunnel and record a 60‑second CPU profile:
+
+```bash
+ssh -N -L 6060:127.0.0.1:6060 cams
+```
+
+```bash
+go tool pprof -top -seconds 60 http://127.0.0.1:6060/debug/pprof/profile
+```
+
+When done, remove the override:
+
+```bash
+sudo systemctl revert observer && sudo systemctl restart observer
+```
+
 ### Command line
 
 ```
-observer [-config /etc/observer/config.json] [-listen :54654] [-data /var/lib/observer] [-debug] [-demo]
+observer [-config /etc/observer/config.json] [-listen :54654] [-data /var/lib/observer] [-debug] [-demo] [-pprof 127.0.0.1:6060]
 observer hash-password          # reads a password from stdin, prints its hash
 observer set-auth -user U -hash-file F [-config path]
 observer version

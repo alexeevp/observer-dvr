@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"embed"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -12,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -49,8 +51,7 @@ func (s *Server) Handler() http.Handler {
 	s.authCache = map[[32]byte]string{}
 	mux := http.NewServeMux()
 	static, _ := fs.Sub(staticFS, "static")
-	fileServer := http.FileServer(http.FS(static))
-	mux.Handle("GET /static/", http.StripPrefix("/static/", cacheFor(fileServer, 24*time.Hour)))
+	mux.Handle("GET /static/", http.StripPrefix("/static/", staticHandler(static)))
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		data, err := fs.ReadFile(static, "index.html")
 		if err != nil {
@@ -79,11 +80,27 @@ func (s *Server) Handler() http.Handler {
 	return s.withAuth(securityHeaders(mux))
 }
 
-func cacheFor(h http.Handler, d time.Duration) http.Handler {
-	v := "public, max-age=" + strconv.Itoa(int(d.Seconds()))
+// staticHandler serves embedded files with content-hash ETags. Browsers
+// revalidate on every page load ("no-cache") and get a cheap 304 unless the
+// file changed, so an update of the binary is picked up immediately.
+func staticHandler(static fs.FS) http.Handler {
+	etags := map[string]string{}
+	_ = fs.WalkDir(static, ".", func(p string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			if data, err := fs.ReadFile(static, p); err == nil {
+				sum := sha256.Sum256(data)
+				etags[p] = `"` + hex.EncodeToString(sum[:8]) + `"`
+			}
+		}
+		return nil
+	})
+	fileServer := http.FileServer(http.FS(static))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Cache-Control", v)
-		h.ServeHTTP(w, r)
+		if tag, ok := etags[strings.TrimPrefix(r.URL.Path, "/")]; ok {
+			w.Header().Set("ETag", tag)
+			w.Header().Set("Cache-Control", "no-cache")
+		}
+		fileServer.ServeHTTP(w, r)
 	})
 }
 
@@ -152,15 +169,16 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 	count, used := s.Recs.Usage()
 	free, total := s.Recs.FreeBytes()
 	writeJSON(w, http.StatusOK, map[string]any{
-		"version":      s.Version,
-		"uptimeSec":    int(time.Since(s.Started).Seconds()),
-		"records":      count,
-		"recordsBytes": used,
-		"diskFree":     free,
-		"diskTotal":    total,
-		"minFPS":       config.MinFPS,
-		"maxFPS":       config.MaxFPS,
-		"motionPixels": config.MaxMotionPixels,
+		"version":        s.Version,
+		"uptimeSec":      int(time.Since(s.Started).Seconds()),
+		"records":        count,
+		"recordsBytes":   used,
+		"diskFree":       free,
+		"diskTotal":      total,
+		"minFPS":         config.MinFPS,
+		"maxFPS":         config.MaxFPS,
+		"motionPixels":   config.MaxMotionPixels,
+		"maxAnalysisFPS": config.MaxAnalysisFPS,
 	})
 }
 

@@ -63,11 +63,12 @@ build() {
 deploy() {
   local server="$1" mode="$2"
   shift 2
-  local extra=("$@")
+  # Extra files are passed as "$@" directly: macOS ships bash 3.2, where an
+  # empty array expansion fails under "set -u".
   step "Uploading to $server"
   local remote_dir
   remote_dir="$(ssh "$server" 'mktemp -d /tmp/observer.XXXXXX')" || die "cannot connect to $server"
-  scp -q build/observer deploy/observer.service deploy/remote.sh "${extra[@]}" "$server:$remote_dir/" ||
+  scp -q build/observer deploy/observer.service deploy/remote.sh "$@" "$server:$remote_dir/" ||
     die "upload failed"
   step "Running $mode on $server (sudo may ask for your password)"
   ssh -t "$server" "sudo bash '$remote_dir/remote.sh' '$mode'; rc=\$?; rm -rf '$remote_dir'; exit \$rc" ||

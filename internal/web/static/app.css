@@ -166,3 +166,5 @@
   color: #fff;
   cursor: pointer;
 }
+
+details.advanced > summary { cursor: pointer; user-select: none; }

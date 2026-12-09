@@ -239,21 +239,26 @@ document.documentElement.dataset.bsTheme = matchMedia('(prefers-color-scheme: da
               <div class="form-text no-br d-none">This camera has no brightness control.</div>
             </div>
           </div>
-          <div>
-            <label class="form-label mb-1">Motion threshold, %</label>
-            <input type="number" class="form-control mp" step="0.1">
-            <div class="form-text">Share of the detection area (the zones, or the whole frame without zones) that must change to raise an alert. 1–2% suits most scenes.</div>
-          </div>
-          <div>
-            <label class="form-label mb-1">Sensitivity: <b class="sens-val"></b></label>
-            <input type="range" class="form-range sens" min="5" max="100" step="1">
-            <div class="form-text">Brightness change (0–255) for a pixel to count as changed. Lower values are more sensitive.</div>
-          </div>
-          <div>
-            <label class="form-label mb-1">Motion analysis</label>
-            <select class="form-select afps"></select>
-            <div class="form-text">How often frames are checked for motion. Each check costs one JPEG decode, the main CPU cost.</div>
-          </div>
+          <details class="advanced">
+            <summary class="form-label mb-0">Advanced</summary>
+            <div class="d-flex flex-column gap-3 mt-2">
+              <div>
+                <label class="form-label mb-1">Motion threshold, %</label>
+                <input type="number" class="form-control mp" step="0.1">
+                <div class="form-text">Share of the detection area (the zones, or the whole frame without zones) that must change to raise an alert. 1–2% suits most scenes.</div>
+              </div>
+              <div>
+                <label class="form-label mb-1">Sensitivity: <b class="sens-val"></b></label>
+                <input type="range" class="form-range sens" min="5" max="100" step="1">
+                <div class="form-text">Brightness change (0–255) for a pixel to count as changed. Lower values are more sensitive.</div>
+              </div>
+              <div>
+                <label class="form-label mb-1">Motion analysis</label>
+                <select class="form-select afps"></select>
+                <div class="form-text">How often frames are checked for motion. Each check costs one JPEG decode, the main CPU cost.</div>
+              </div>
+            </div>
+          </details>
         </div>
         <div class="col-lg-6">
           <label class="form-label mb-1">Detection zones</label>

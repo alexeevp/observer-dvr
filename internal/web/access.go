@@ -1,70 +1,205 @@
 package web
 
 import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/base64"
+	"encoding/hex"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
+	"observer/internal/config"
 	"observer/internal/notify"
 )
 
-// accessIdle is how long a client must stay away before its next request
-// counts as a new visit, and the minimum time between failed-login alerts
-// from one address. The UI polls every second, so without it every request
-// would be an alert.
-const accessIdle = 30 * time.Minute
+const (
+	sessionCookie = "observer_session"
+	sessionTTL    = 14 * 24 * time.Hour
+)
 
-// maxAccessKeys bounds the tracker so a scan from many addresses cannot grow
-// it without limit.
-const maxAccessKeys = 1024
+// failedLoginAlertEvery is the minimum time between failed-login alerts from
+// one address, so a password guessing run does not flood the messengers.
+const failedLoginAlertEvery = 30 * time.Minute
 
-// accessWatch decides which web requests are worth an alert: the first request
-// of a visit and failed logins.
-type accessWatch struct {
-	mu   sync.Mutex
-	seen map[string]time.Time
+// maxFailKeys bounds the failed-login tracker so attempts from many addresses
+// cannot grow it without limit.
+const maxFailKeys = 1024
+
+// sessionMAC signs a session. The password hash is part of the signed data,
+// so changing the user or the password ends every existing session.
+func sessionMAC(a config.Auth, user string, exp int64) []byte {
+	key, _ := hex.DecodeString(a.SessionKey)
+	m := hmac.New(sha256.New, key)
+	fmt.Fprintf(m, "%s\x00%d\x00%s", user, exp, a.PasswordHash)
+	return m.Sum(nil)
 }
 
-// visit records a request from an authorised client and reports whether it
-// starts a new visit. Every request extends the visit.
-func (a *accessWatch) visit(key string, now time.Time) bool {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	last, ok := a.seen[key]
-	a.put(key, now)
-	return !ok || now.Sub(last) >= accessIdle
+// sessionValue returns the cookie value: base64(user).expiry.base64(mac).
+func sessionValue(a config.Auth, exp time.Time) string {
+	e := exp.Unix()
+	return base64.RawURLEncoding.EncodeToString([]byte(a.User)) + "." +
+		strconv.FormatInt(e, 10) + "." +
+		base64.RawURLEncoding.EncodeToString(sessionMAC(a, a.User, e))
 }
 
-// failure reports whether a failed login should be alerted. Unlike visit, more
-// failures do not extend the window, so a long password guessing run sends an
-// alert every accessIdle instead of only once.
-func (a *accessWatch) failure(key string, now time.Time) bool {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if last, ok := a.seen[key]; ok && now.Sub(last) < accessIdle {
+// validSession reports whether the request carries an unexpired session of
+// the configured user.
+func validSession(r *http.Request, a config.Auth, now time.Time) bool {
+	c, err := r.Cookie(sessionCookie)
+	if err != nil {
 		return false
 	}
-	a.put(key, now)
-	return true
+	parts := strings.Split(c.Value, ".")
+	if len(parts) != 3 {
+		return false
+	}
+	user, err := base64.RawURLEncoding.DecodeString(parts[0])
+	if err != nil || string(user) != a.User {
+		return false
+	}
+	exp, err := strconv.ParseInt(parts[1], 10, 64)
+	if err != nil || now.Unix() >= exp {
+		return false
+	}
+	mac, err := base64.RawURLEncoding.DecodeString(parts[2])
+	return err == nil && hmac.Equal(mac, sessionMAC(a, a.User, exp))
 }
 
-func (a *accessWatch) put(key string, now time.Time) {
-	if a.seen == nil {
-		a.seen = map[string]time.Time{}
+func setSession(w http.ResponseWriter, r *http.Request, a config.Auth) {
+	exp := time.Now().Add(sessionTTL)
+	http.SetCookie(w, &http.Cookie{
+		Name:     sessionCookie,
+		Value:    sessionValue(a, exp),
+		Path:     "/",
+		Expires:  exp,
+		MaxAge:   int(sessionTTL.Seconds()),
+		HttpOnly: true,
+		Secure:   r.TLS != nil,
+		SameSite: http.SameSiteLaxMode,
+	})
+}
+
+func clearSession(w http.ResponseWriter, r *http.Request) {
+	http.SetCookie(w, &http.Cookie{
+		Name: sessionCookie, Value: "", Path: "/", MaxAge: -1,
+		HttpOnly: true, Secure: r.TLS != nil, SameSite: http.SameSiteLaxMode,
+	})
+}
+
+// sameOrigin rejects state-changing requests sent by pages of other origins.
+// SameSite=Lax does not cover other ports of the same host.
+func sameOrigin(r *http.Request) bool {
+	switch r.Method {
+	case http.MethodGet, http.MethodHead, http.MethodOptions:
+		return true
 	}
-	if len(a.seen) >= maxAccessKeys {
-		for k, t := range a.seen {
-			if now.Sub(t) >= accessIdle {
-				delete(a.seen, k)
+	o := r.Header.Get("Origin")
+	if o == "" {
+		return true // not a browser cross-origin request
+	}
+	u, err := url.Parse(o)
+	return err == nil && u.Host == r.Host
+}
+
+// publicPath reports whether a request is allowed without a session.
+func publicPath(r *http.Request) bool {
+	p := r.URL.Path
+	return p == "/login" || p == "/api/login" || p == "/api/logout" || strings.HasPrefix(p, "/static/")
+}
+
+// withAuth requires a session when a user is configured. Pages redirect to
+// the login form; API calls get 401.
+func (s *Server) withAuth(h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !sameOrigin(r) {
+			http.Error(w, "Forbidden", http.StatusForbidden)
+			return
+		}
+		a := s.Cfg.Get().Auth
+		if a.User == "" || publicPath(r) || validSession(r, a, time.Now()) {
+			h.ServeHTTP(w, r)
+			return
+		}
+		if r.Method == http.MethodGet && !strings.HasPrefix(r.URL.Path, "/api/") {
+			http.Redirect(w, r, "/login", http.StatusSeeOther)
+			return
+		}
+		writeErr(w, http.StatusUnauthorized, errors.New("login required"))
+	})
+}
+
+func (s *Server) login(w http.ResponseWriter, r *http.Request) {
+	var v struct {
+		User     string `json:"user"`
+		Password string `json:"password"`
+	}
+	if err := readJSON(r, &v); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	a := s.Cfg.Get().Auth
+	if a.User == "" {
+		writeJSON(w, http.StatusOK, map[string]any{})
+		return
+	}
+	// One PBKDF2 check at a time keeps password guessing from eating the CPU
+	// the cameras need. The hash is checked even for a wrong user name, so the
+	// response time does not tell which part was wrong.
+	s.loginMu.Lock()
+	passOK := config.CheckPassword(a.PasswordHash, v.Password)
+	s.loginMu.Unlock()
+	if subtle.ConstantTimeCompare([]byte(v.User), []byte(a.User)) != 1 || !passOK {
+		s.Log.Warn("web login failed", "user", v.User, "remote", clientIP(r))
+		s.noteFailedLogin(r, v.User)
+		writeErr(w, http.StatusUnauthorized, errors.New("wrong user name or password"))
+		return
+	}
+	setSession(w, r, a)
+	s.Log.Info("web login", "user", a.User, "remote", clientIP(r))
+	s.noteLogin(r, a.User)
+	writeJSON(w, http.StatusOK, map[string]any{})
+}
+
+func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
+	clearSession(w, r)
+	writeJSON(w, http.StatusOK, map[string]any{})
+}
+
+// failWatch limits failed-login alerts per address.
+type failWatch struct {
+	mu   sync.Mutex
+	last map[string]time.Time
+}
+
+// alert reports whether a failed login from key should be alerted. More
+// failures do not extend the window, so a long guessing run sends an alert
+// every failedLoginAlertEvery instead of only once.
+func (f *failWatch) alert(key string, now time.Time) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if t, ok := f.last[key]; ok && now.Sub(t) < failedLoginAlertEvery {
+		return false
+	}
+	if f.last == nil || len(f.last) >= maxFailKeys {
+		for k, t := range f.last {
+			if now.Sub(t) >= failedLoginAlertEvery {
+				delete(f.last, k)
 			}
 		}
-		if len(a.seen) >= maxAccessKeys {
-			a.seen = map[string]time.Time{}
+		if f.last == nil || len(f.last) >= maxFailKeys {
+			f.last = map[string]time.Time{}
 		}
 	}
-	a.seen[key] = now
+	f.last[key] = now
+	return true
 }
 
 // clientIP returns the address of the direct peer. Forwarding headers are
@@ -88,38 +223,29 @@ func userAgent(r *http.Request) string {
 	return ua
 }
 
-// noteAccess alerts on the first request of a visit. user is empty when
-// authentication is disabled.
-func (s *Server) noteAccess(r *http.Request, user string) {
+// noteLogin alerts on a successful password login.
+func (s *Server) noteLogin(r *http.Request, user string) {
 	if !s.Cfg.Get().WebAccessAlerts {
 		return
 	}
 	now := time.Now()
-	ip := clientIP(r)
-	if !s.access.visit("ok|"+ip+"|"+user, now) {
-		return
-	}
-	who := "without authentication"
-	if user != "" {
-		who = "by " + user
-	}
 	s.Notify.Send(notify.Alert{
 		Time:   now,
 		Camera: "web",
-		Text: fmt.Sprintf("Web interface opened %s from %s at %s (%s)",
-			who, ip, now.Format("2006-01-02 15:04:05"), userAgent(r)),
+		Text: fmt.Sprintf("Web login by %s from %s at %s (%s)",
+			user, clientIP(r), now.Format("2006-01-02 15:04:05"), userAgent(r)),
 	})
 }
 
-// noteFailedLogin alerts on wrong credentials, at most once per accessIdle per
-// address.
+// noteFailedLogin alerts on wrong credentials, at most once per
+// failedLoginAlertEvery per address.
 func (s *Server) noteFailedLogin(r *http.Request, user string) {
 	if !s.Cfg.Get().WebAccessAlerts {
 		return
 	}
 	now := time.Now()
 	ip := clientIP(r)
-	if !s.access.failure("fail|"+ip, now) {
+	if !s.fails.alert(ip, now) {
 		return
 	}
 	s.Notify.Send(notify.Alert{

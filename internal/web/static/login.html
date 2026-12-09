@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Observer – log in</title>
+<script>
+document.documentElement.dataset.bsTheme = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+</script>
+<link rel="stylesheet" href="/static/bootstrap.min.css">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='6' fill='%23dc3545'/%3E%3C/svg%3E">
+</head>
+<body class="bg-body-tertiary">
+<main class="d-flex align-items-center justify-content-center min-vh-100 p-3">
+  <form id="login" class="card shadow-sm" style="width: 100%; max-width: 22rem">
+    <div class="card-body p-4">
+      <h1 class="h4 mb-4">Observer</h1>
+      <div class="mb-3">
+        <label class="form-label small mb-1" for="user">User name</label>
+        <input id="user" class="form-control" autocomplete="username" autocapitalize="off" required autofocus>
+      </div>
+      <div class="mb-3">
+        <label class="form-label small mb-1" for="password">Password</label>
+        <input id="password" type="password" class="form-control" autocomplete="current-password" required>
+      </div>
+      <div id="error" class="alert alert-danger py-2 small d-none" role="alert"></div>
+      <button class="btn btn-primary w-100" type="submit">Log in</button>
+    </div>
+  </form>
+</main>
+<script>
+const form = document.getElementById('login');
+const err = document.getElementById('error');
+form.addEventListener('submit', async e => {
+  e.preventDefault();
+  const btn = form.querySelector('button');
+  btn.disabled = true;
+  err.classList.add('d-none');
+  try {
+    const r = await fetch('/api/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ user: form.user.value.trim(), password: form.password.value }),
+    });
+    if (r.ok) { location.replace('/'); return; }
+    const data = await r.json().catch(() => null);
+    err.textContent = (data && data.error) || `${r.status} ${r.statusText}`;
+  } catch (x) {
+    err.textContent = 'Server is not reachable';
+  }
+  err.classList.remove('d-none');
+  form.password.value = '';
+  form.password.focus();
+  btn.disabled = false;
+});
+</script>
+</body>
+</html>

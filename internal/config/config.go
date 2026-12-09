@@ -78,10 +78,11 @@ func (m Matrix) Enabled() bool {
 	return m.Homeserver != "" && m.User != "" && m.Password != "" && m.RoomID != ""
 }
 
-// Auth holds HTTP basic auth credentials. An empty user disables auth.
+// Auth holds web login credentials. An empty user disables auth.
 type Auth struct {
 	User         string `json:"user"`
 	PasswordHash string `json:"passwordHash"`
+	SessionKey   string `json:"sessionKey"` // hex HMAC key signing session cookies, generated when empty
 }
 
 // Storage controls record retention.
@@ -213,6 +214,11 @@ func (c *Config) normalize() {
 	c.Matrix.Homeserver = strings.TrimSpace(c.Matrix.Homeserver)
 	c.Matrix.User = strings.TrimSpace(c.Matrix.User)
 	c.Matrix.RoomID = strings.TrimSpace(c.Matrix.RoomID)
+	if c.Auth.SessionKey == "" {
+		key := make([]byte, 32)
+		_, _ = rand.Read(key)
+		c.Auth.SessionKey = hex.EncodeToString(key)
+	}
 }
 
 func (c Config) clone() Config {
@@ -247,7 +253,13 @@ func Load(path string) (*Store, error) {
 	if err := json.Unmarshal(data, &s.cfg); err != nil {
 		return nil, fmt.Errorf("parse %s: %w", path, err)
 	}
+	newKey := s.cfg.Auth.SessionKey == ""
 	s.cfg.normalize()
+	if newKey {
+		// Keep the generated key, so web sessions survive restarts. Best
+		// effort: with a read-only file sessions only end at restart.
+		_ = s.save()
+	}
 	return s, nil
 }
 

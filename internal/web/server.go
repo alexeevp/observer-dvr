@@ -42,24 +42,27 @@ type Server struct {
 	Version string
 	Started time.Time
 
-	authMu    sync.Mutex
-	authCache map[[32]byte]string // sha256(user:pass) -> password hash it was verified against
-	access    accessWatch
+	loginMu sync.Mutex // serialises password checks
+	fails   failWatch
 }
 
 // Handler builds the HTTP handler.
 func (s *Server) Handler() http.Handler {
-	s.authCache = map[[32]byte]string{}
 	mux := http.NewServeMux()
 	static, _ := fs.Sub(staticFS, "static")
 	hashes := assetHashes(static)
 	mux.Handle("GET /static/", http.StripPrefix("/static/", staticHandler(static, hashes)))
-	index := versionedIndex(static, hashes)
-	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Header().Set("Cache-Control", "no-cache")
-		_, _ = w.Write(index)
+	mux.Handle("GET /{$}", page(versionedPage(static, hashes, "index.html")))
+	loginPage := page(versionedPage(static, hashes, "login.html"))
+	mux.HandleFunc("GET /login", func(w http.ResponseWriter, r *http.Request) {
+		if s.Cfg.Get().Auth.User == "" {
+			http.Redirect(w, r, "/", http.StatusSeeOther)
+			return
+		}
+		loginPage.ServeHTTP(w, r)
 	})
+	mux.HandleFunc("POST /api/login", s.login)
+	mux.HandleFunc("POST /api/logout", s.logout)
 
 	mux.HandleFunc("GET /api/status", s.status)
 	mux.HandleFunc("GET /api/cameras", s.listCameras)
@@ -94,19 +97,27 @@ func assetHashes(static fs.FS) map[string]string {
 	return hashes
 }
 
-// versionedIndex rewrites asset links in index.html to "/static/name?v=hash".
+// versionedPage rewrites asset links in an HTML page to "/static/name?v=hash".
 // A new build changes the URL of every modified file, so browsers can never
 // keep running an old app.js or app.css, whatever they cached before.
-func versionedIndex(static fs.FS, hashes map[string]string) []byte {
-	data, err := fs.ReadFile(static, "index.html")
+func versionedPage(static fs.FS, hashes map[string]string, name string) []byte {
+	data, err := fs.ReadFile(static, name)
 	if err != nil {
-		return []byte("index missing")
+		return []byte(name + " missing")
 	}
 	html := string(data)
 	for name, h := range hashes {
 		html = strings.ReplaceAll(html, `"/static/`+name+`"`, `"/static/`+name+`?v=`+h+`"`)
 	}
 	return []byte(html)
+}
+
+func page(html []byte) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-cache")
+		_, _ = w.Write(html)
+	})
 }
 
 // staticHandler serves embedded files. Versioned URLs (?v=hash) are cached
@@ -135,50 +146,6 @@ func securityHeaders(h http.Handler) http.Handler {
 	})
 }
 
-// withAuth enforces HTTP basic auth when a user is configured. Successful
-// credentials are cached because PBKDF2 is deliberately slow and the UI polls.
-func (s *Server) withAuth(h http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		a := s.Cfg.Get().Auth
-		if a.User == "" {
-			s.noteAccess(r, "")
-			h.ServeHTTP(w, r)
-			return
-		}
-		user, pass, ok := r.BasicAuth()
-		if ok && user == a.User {
-			key := sha256.Sum256([]byte(user + ":" + pass))
-			s.authMu.Lock()
-			cached := s.authCache[key] == a.PasswordHash
-			s.authMu.Unlock()
-			if cached {
-				s.noteAccess(r, user)
-				h.ServeHTTP(w, r)
-				return
-			}
-			if config.CheckPassword(a.PasswordHash, pass) {
-				s.authMu.Lock()
-				if len(s.authCache) > 64 {
-					s.authCache = map[[32]byte]string{}
-				}
-				s.authCache[key] = a.PasswordHash
-				s.authMu.Unlock()
-				s.noteAccess(r, user)
-				h.ServeHTTP(w, r)
-				return
-			}
-		}
-		// A request without credentials is the browser asking for them, not a
-		// failed login.
-		if ok {
-			s.Log.Warn("web login failed", "user", user, "remote", r.RemoteAddr)
-			s.noteFailedLogin(r, user)
-		}
-		w.Header().Set("WWW-Authenticate", `Basic realm="Observer", charset="UTF-8"`)
-		http.Error(w, "Unauthorized", http.StatusUnauthorized)
-	})
-}
-
 func writeJSON(w http.ResponseWriter, code int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
@@ -200,6 +167,7 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 	free, total := s.Recs.FreeBytes()
 	writeJSON(w, http.StatusOK, map[string]any{
 		"version":          s.Version,
+		"auth":             s.Cfg.Get().Auth.User != "",
 		"uptimeSec":        int(time.Since(s.Started).Seconds()),
 		"records":          count,
 		"recordsBytes":     used,
@@ -356,6 +324,11 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.Log.Info("settings saved")
+	// A new user name or password ends all sessions; keep the one that made
+	// the change.
+	if a := s.Cfg.Get().Auth; a.User != "" && (a.User != old.Auth.User || a.PasswordHash != old.Auth.PasswordHash) {
+		setSession(w, r, a)
+	}
 	if v.AuthUser == "" && old.Auth.User != "" {
 		s.Log.Warn("web authentication disabled")
 	}

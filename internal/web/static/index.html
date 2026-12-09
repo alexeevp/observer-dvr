@@ -26,6 +26,7 @@ document.documentElement.dataset.bsTheme = matchMedia('(prefers-color-scheme: da
         <li class="nav-item"><a class="nav-link" data-tab="logs" href="#logs">Logs</a></li>
       </ul>
       <span class="navbar-text small" id="status-line"></span>
+      <button class="btn btn-sm btn-outline-secondary ms-md-3 mt-2 mt-md-0 d-none" id="logout" type="button">Log out</button>
     </div>
   </div>
 </nav>
@@ -125,9 +126,9 @@ document.documentElement.dataset.bsTheme = matchMedia('(prefers-color-scheme: da
         <div class="col-sm-6 col-lg-3">
           <div class="form-check form-switch">
             <input class="form-check-input" type="checkbox" role="switch" id="web-alerts">
-            <label class="form-check-label small" for="web-alerts">Alert on web access</label>
+            <label class="form-check-label small" for="web-alerts">Alert on web login</label>
           </div>
-          <div class="form-text">A new visit to this interface (after 30 minutes away) and failed logins.</div>
+          <div class="form-text">Every login with the password and failed logins. Needs web authentication.</div>
         </div>
       </div>
       <p class="small text-secondary mt-3 mb-2">Alerts go to every configured messenger and are always written to the log with the ALERT level.</p>

@@ -26,6 +26,9 @@ function esc(s) {
 }
 function frameName(ms) { return `${pad(ms, 13)}.jpg`; }
 
+// The session has expired or the password was changed elsewhere.
+function toLogin() { location.replace('/login'); }
+
 async function api(method, url, body) {
   const opt = { method, headers: {} };
   if (body !== undefined) {
@@ -33,6 +36,7 @@ async function api(method, url, body) {
     opt.body = JSON.stringify(body);
   }
   const r = await fetch(url, opt);
+  if (r.status === 401) toLogin();
   const isJSON = (r.headers.get('Content-Type') || '').includes('json');
   const data = isJSON ? await r.json() : null;
   if (!r.ok) throw new Error((data && data.error) || `${r.status} ${r.statusText}`);
@@ -58,6 +62,7 @@ function toast(msg, ok = true) {
 // Returns the frame time and whether the camera is recording an incident.
 async function loadFrame(img, url) {
   const r = await fetch(url, { cache: 'no-store' });
+  if (r.status === 401) toLogin();
   if (!r.ok) throw new Error(String(r.status));
   const t = Number(r.headers.get('X-Frame-Time')) || Date.now();
   const rec = r.headers.get('X-Recording') === '1';
@@ -530,6 +535,15 @@ const Settings = {
                 .map(v => `<option value="${v}" ${v === s.analysisFps ? 'selected' : ''}>${v} frame${v > 1 ? 's' : ''} per second</option>`).join('')}</select>
               <div class="form-text">How often frames are checked for motion. Each check costs one JPEG decode, the main CPU cost.</div>
             </div>
+            <div class="col-12">
+              <label class="form-label mb-1">Detection zones</label>
+              <div class="zone-editor"><img alt=""><div class="zone-layer" title="Drag to add a zone"></div></div>
+              <div class="d-flex flex-wrap gap-2 align-items-center mt-1" style="max-width: 640px">
+                <span class="form-text m-0 zone-hint"></span>
+                <button type="button" class="btn btn-sm btn-outline-secondary ms-auto zone-clear">Clear zones</button>
+              </div>
+            </div>
+          </div>
           <button class="btn btn-primary mt-3 save-cam">Save</button>
         </div>
       </div>`;
@@ -717,10 +731,15 @@ async function updateStatus() {
   try {
     const s = await api('GET', '/api/status');
     $('#status-line').textContent = `v${s.version} · ${fmtBytes(s.diskFree)} free`;
+    $('#logout').classList.toggle('d-none', !s.auth);
   } catch { $('#status-line').textContent = 'offline'; }
 }
 
 Object.values(tabs).forEach(t => t.init());
+$('#logout').addEventListener('click', async () => {
+  try { await api('POST', '/api/logout'); } catch { /* the cookie is cleared anyway */ }
+  toLogin();
+});
 window.addEventListener('hashchange', () => showTab(location.hash.slice(1)));
 showTab(location.hash.slice(1));
 updateStatus();

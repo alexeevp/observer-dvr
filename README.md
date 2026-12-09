@@ -12,6 +12,8 @@ Telegram and/or Matrix. Everything is managed from a web UI on port **54654**.
 - Web UI built with Bootstrap 5, embedded in the binary, works on phones.
 - Login form with a password; a session lasts two weeks.
 
+![Live view with five cameras](docs/screenshots/live.jpg)
+
 ## Why Observer
 
 Most self‑hosted camera tools are either full NVR suites (motion/motionEye,
@@ -81,6 +83,13 @@ static.
   `********` and kept unless you type a new value.
 - **Logs** – live log with a minimum level filter (DEBUG, INFO, WARN, ERROR,
   ALERT).
+
+| Records | Player |
+|---|---|
+| ![Records: incidents from all cameras](docs/screenshots/records.jpg) | ![Player with the alert mark on the timeline](docs/screenshots/player.jpg) |
+| **Settings** | **Logs** |
+| ![Camera settings with a detection zone](docs/screenshots/settings.jpg) | ![Live log with alerts](docs/screenshots/logs.jpg) |
+
 
 ### Camera settings
 

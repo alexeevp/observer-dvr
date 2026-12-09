@@ -49,6 +49,7 @@ type Info struct {
 	Resolutions   []string      `json:"resolutions"`
 	HasBrightness bool          `json:"hasBrightness"`
 	LastFrame     int64         `json:"lastFrame"`
+	Recording     bool          `json:"recording"`
 	Settings      config.Camera `json:"settings"`
 }
 
@@ -275,17 +276,18 @@ func (m *Manager) List() []Info {
 	return out
 }
 
-// Snapshot returns the latest frame of a camera.
-func (m *Manager) Snapshot(id string) (Frame, bool) {
-	w, ok := m.byID(id)
-	if !ok {
-		return Frame{}, false
+// Snapshot returns the latest frame of a camera and whether an incident is
+// being recorded.
+func (m *Manager) Snapshot(id string) (f Frame, recording, ok bool) {
+	w, found := m.byID(id)
+	if !found {
+		return Frame{}, false, false
 	}
-	f := w.latest.Load()
-	if f == nil || !w.isOnline() {
-		return Frame{}, false
+	p := w.latest.Load()
+	if p == nil || !w.isOnline() {
+		return Frame{}, false, false
 	}
-	return *f, true
+	return *p, w.recording.Load(), true
 }
 
 // Update saves new settings for a camera and applies them.

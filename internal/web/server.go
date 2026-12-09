@@ -208,7 +208,7 @@ func (s *Server) listCameras(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) snapshot(w http.ResponseWriter, r *http.Request) {
-	f, ok := s.Cams.Snapshot(r.PathValue("id"))
+	f, rec, ok := s.Cams.Snapshot(r.PathValue("id"))
 	if !ok {
 		http.Error(w, "no signal", http.StatusServiceUnavailable)
 		return
@@ -216,6 +216,9 @@ func (s *Server) snapshot(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "image/jpeg")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Frame-Time", strconv.FormatInt(f.Time.UnixMilli(), 10))
+	if rec {
+		w.Header().Set("X-Recording", "1")
+	}
 	_, _ = w.Write(f.JPEG)
 }
 

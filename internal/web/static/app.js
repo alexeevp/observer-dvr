@@ -54,16 +54,18 @@ function toast(msg, ok = true) {
   }
 }
 
-// Loads a JPEG into an <img> through fetch so the frame time header can be read.
+// Loads a JPEG into an <img> through fetch so the frame headers can be read.
+// Returns the frame time and whether the camera is recording an incident.
 async function loadFrame(img, url) {
   const r = await fetch(url, { cache: 'no-store' });
   if (!r.ok) throw new Error(String(r.status));
   const t = Number(r.headers.get('X-Frame-Time')) || Date.now();
+  const rec = r.headers.get('X-Recording') === '1';
   const u = URL.createObjectURL(await r.blob());
   await new Promise(res => { img.onload = res; img.onerror = res; img.src = u; });
   if (img._url) URL.revokeObjectURL(img._url);
   img._url = u;
-  return t;
+  return { t, rec };
 }
 
 // ---------- Live ----------
@@ -100,7 +102,6 @@ const Live = {
         const info = await api('PUT', `/api/cameras/${encodeURIComponent(id)}/monitoring`, { enabled: on });
         const cam = this.cams.find(c => c.id === id);
         if (cam) cam.settings = info.settings;
-        toast(on ? `Monitoring on: ${info.title}` : `Monitoring off: ${info.title}`);
       } catch (e) {
         input.checked = !on;
         this.paintToggle(el, !on);
@@ -146,7 +147,8 @@ const Live = {
         el.className = 'tile';
         el.dataset.id = c.id;
         el.innerHTML = '<img alt=""><div class="nosignal d-none">No signal</div>' +
-          '<span class="ov ov-tl name"></span><span class="ov ov-bl ts"></span>' + MON_TOGGLE;
+          '<span class="ov ov-tl name"></span><span class="ov ov-tr rec d-none">REC</span>' +
+          '<span class="ov ov-bl ts"></span>' + MON_TOGGLE;
         el.addEventListener('click', () => { this.full = c.id; this.render(); });
         this.bindToggle(el);
         this.tiles.set(c.id, el);
@@ -154,6 +156,7 @@ const Live = {
       }
       $('.name', el).textContent = c.title;
       if (!$('.mon', el).dataset.busy) this.paintToggle(el, !c.settings.paused);
+      $('.rec', el).classList.toggle('d-none', !c.recording || !c.online);
       if (!c.online) this.setNoSignal(el, c.error || 'No signal');
     }
     $('#live-empty').classList.toggle('d-none', this.cams.length > 0);
@@ -170,6 +173,7 @@ const Live = {
       }
       $('.name', fullEl).textContent = c.title;
       if (!$('.mon', fullEl).dataset.busy) this.paintToggle(fullEl, !c.settings.paused);
+      $('.rec', fullEl).classList.toggle('d-none', !c.recording || !c.online);
       if (!c.online) this.setNoSignal(fullEl, c.error || 'No signal');
     } else {
       fullEl.dataset.id = '';
@@ -204,9 +208,10 @@ const Live = {
       this.due[t.key] = now + t.every;
       const camId = t.cam.id;
       loadFrame($('img', t.el), `/api/cameras/${camId}/snapshot`)
-        .then(ts => {
+        .then(fr => {
           if (t.key === 'full' && this.full !== camId) return;
-          $('.ts', t.el).textContent = fmtTime(ts);
+          $('.ts', t.el).textContent = fmtTime(fr.t);
+          $('.rec', t.el).classList.toggle('d-none', !fr.rec);
           this.clearNoSignal(t.el);
         })
         .catch(() => this.setNoSignal(t.el, 'No signal'))

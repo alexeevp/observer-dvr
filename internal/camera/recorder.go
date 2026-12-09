@@ -75,6 +75,7 @@ func (r *recorder) begin(f Frame, changed int, title string) {
 	}
 	r.out = out
 	r.writeErr = false
+	w.recording.Store(true)
 	for _, rf := range r.ring {
 		if err := out.Add(rf.Time, rf.JPEG); err != nil && !r.writeErr {
 			r.writeErr = true
@@ -119,5 +120,6 @@ func (r *recorder) close() {
 		r.w.lg().Info("recording finished", "record", id, "duration", time.Since(r.start).Round(time.Second).String())
 	}
 	r.out = nil
+	r.w.recording.Store(false)
 	r.w.m.kickRetention()
 }

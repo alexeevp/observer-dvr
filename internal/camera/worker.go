@@ -41,6 +41,7 @@ type worker struct {
 	latest      atomic.Pointer[Frame]
 	cfg         atomic.Pointer[config.Camera]
 	resetDetect atomic.Bool
+	recording   atomic.Bool // an incident is being written
 
 	mu            sync.Mutex
 	online        bool
@@ -139,7 +140,7 @@ func (w *worker) info() Info {
 		ID: w.id, Title: s.Title, Device: w.link, Node: node, Type: typ,
 		Online: w.online, Error: w.lastErr, Format: w.format,
 		Width: w.size.Width, Height: w.size.Height, Resolutions: res,
-		HasBrightness: w.hasBrightness, LastFrame: last, Settings: s,
+		HasBrightness: w.hasBrightness, LastFrame: last, Recording: w.recording.Load(), Settings: s,
 	}
 }
 

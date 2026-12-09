@@ -43,3 +43,36 @@ func TestLoopDropsSurplusFrames(t *testing.T) {
 		t.Fatal("kept frames were not processed")
 	}
 }
+
+// While monitoring is paused frames are only stored for the live view:
+// nothing is decoded, buffered for pre-roll or recorded.
+func TestPausedSkipsAnalysis(t *testing.T) {
+	m := &Manager{log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	w := &worker{m: m, restart: make(chan struct{}, 1)}
+	w.rec.w = w
+	cs := config.DefaultCamera("test")
+	cs.Paused = true
+	w.cfg.Store(&cs)
+
+	start := time.Now()
+	for i := 0; i < 10; i++ {
+		w.handle(Frame{Time: start.Add(time.Duration(i) * time.Second), JPEG: []byte{0xFF, 0xD8}})
+	}
+	if !w.lastDetect.IsZero() || w.decodeErrs != 0 {
+		t.Fatal("frames were analysed while paused")
+	}
+	if len(w.rec.ring) != 0 {
+		t.Fatal("pre-roll buffer filled while paused")
+	}
+	if w.latest.Load() == nil {
+		t.Fatal("live frame not stored while paused")
+	}
+
+	cs.Paused = false
+	w.cfg.Store(&cs)
+	resume := start.Add(20 * time.Second)
+	w.handle(Frame{Time: resume, JPEG: []byte{0xFF, 0xD8}})
+	if w.paused || !w.warmupUntil.After(resume) {
+		t.Fatal("detector was not reset with a settle delay after resuming")
+	}
+}

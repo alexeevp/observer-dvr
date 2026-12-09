@@ -51,22 +51,20 @@ func (s *Server) Handler() http.Handler {
 	s.authCache = map[[32]byte]string{}
 	mux := http.NewServeMux()
 	static, _ := fs.Sub(staticFS, "static")
-	mux.Handle("GET /static/", http.StripPrefix("/static/", staticHandler(static)))
+	hashes := assetHashes(static)
+	mux.Handle("GET /static/", http.StripPrefix("/static/", staticHandler(static, hashes)))
+	index := versionedIndex(static, hashes)
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
-		data, err := fs.ReadFile(static, "index.html")
-		if err != nil {
-			http.Error(w, "index missing", http.StatusInternalServerError)
-			return
-		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-cache")
-		_, _ = w.Write(data)
+		_, _ = w.Write(index)
 	})
 
 	mux.HandleFunc("GET /api/status", s.status)
 	mux.HandleFunc("GET /api/cameras", s.listCameras)
 	mux.HandleFunc("GET /api/cameras/{id}/snapshot", s.snapshot)
 	mux.HandleFunc("PUT /api/cameras/{id}", s.updateCamera)
+	mux.HandleFunc("PUT /api/cameras/{id}/monitoring", s.setMonitoring)
 	mux.HandleFunc("GET /api/settings", s.getSettings)
 	mux.HandleFunc("PUT /api/settings", s.putSettings)
 	mux.HandleFunc("POST /api/notify/test", s.testNotify)
@@ -80,25 +78,48 @@ func (s *Server) Handler() http.Handler {
 	return s.withAuth(securityHeaders(mux))
 }
 
-// staticHandler serves embedded files with content-hash ETags. Browsers
-// revalidate on every page load ("no-cache") and get a cheap 304 unless the
-// file changed, so an update of the binary is picked up immediately.
-func staticHandler(static fs.FS) http.Handler {
-	etags := map[string]string{}
+// assetHashes returns a short content hash for every embedded file.
+func assetHashes(static fs.FS) map[string]string {
+	hashes := map[string]string{}
 	_ = fs.WalkDir(static, ".", func(p string, d fs.DirEntry, err error) error {
 		if err == nil && !d.IsDir() {
 			if data, err := fs.ReadFile(static, p); err == nil {
 				sum := sha256.Sum256(data)
-				etags[p] = `"` + hex.EncodeToString(sum[:8]) + `"`
+				hashes[p] = hex.EncodeToString(sum[:3])[:5]
 			}
 		}
 		return nil
 	})
+	return hashes
+}
+
+// versionedIndex rewrites asset links in index.html to "/static/name?v=hash".
+// A new build changes the URL of every modified file, so browsers can never
+// keep running an old app.js or app.css, whatever they cached before.
+func versionedIndex(static fs.FS, hashes map[string]string) []byte {
+	data, err := fs.ReadFile(static, "index.html")
+	if err != nil {
+		return []byte("index missing")
+	}
+	html := string(data)
+	for name, h := range hashes {
+		html = strings.ReplaceAll(html, `"/static/`+name+`"`, `"/static/`+name+`?v=`+h+`"`)
+	}
+	return []byte(html)
+}
+
+// staticHandler serves embedded files. Versioned URLs (?v=hash) are cached
+// for a year; unversioned ones are revalidated with an ETag on every use.
+func staticHandler(static fs.FS, hashes map[string]string) http.Handler {
 	fileServer := http.FileServer(http.FS(static))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if tag, ok := etags[strings.TrimPrefix(r.URL.Path, "/")]; ok {
-			w.Header().Set("ETag", tag)
-			w.Header().Set("Cache-Control", "no-cache")
+		if h, ok := hashes[strings.TrimPrefix(r.URL.Path, "/")]; ok {
+			w.Header().Set("ETag", `"`+h+`"`)
+			if r.URL.Query().Get("v") == h {
+				w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+			} else {
+				w.Header().Set("Cache-Control", "no-cache")
+			}
 		}
 		fileServer.ServeHTTP(w, r)
 	})
@@ -210,6 +231,25 @@ func (s *Server) updateCamera(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, err)
 	case err != nil:
 		writeErr(w, http.StatusBadRequest, err)
+	default:
+		writeJSON(w, http.StatusOK, info)
+	}
+}
+
+func (s *Server) setMonitoring(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Enabled bool `json:"enabled"`
+	}
+	if err := readJSON(r, &body); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	info, err := s.Cams.SetPaused(r.PathValue("id"), !body.Enabled)
+	switch {
+	case errors.Is(err, camera.ErrNotFound):
+		writeErr(w, http.StatusNotFound, err)
+	case err != nil:
+		writeErr(w, http.StatusInternalServerError, err)
 	default:
 		writeJSON(w, http.StatusOK, info)
 	}

@@ -58,6 +58,7 @@ type worker struct {
 	warmupUntil time.Time
 	decodeErrs  int
 	fullDecode  bool // camera JPEGs need the full decoder (see analysisImage)
+	paused      bool // monitoring was off for the previous frame
 }
 
 func newWorker(m *Manager, d devNode, info v4l2.Info) *worker {
@@ -386,6 +387,21 @@ func (w *worker) loop(ctx context.Context, fps int, read func(want func() bool) 
 func (w *worker) handle(f Frame) {
 	w.latest.Store(&f)
 	cs := w.settings()
+	if cs.Paused {
+		// Monitoring is off: keep the frame for the live view only. No
+		// decoding, detection, pre-roll buffering or recording.
+		if !w.paused {
+			w.paused = true
+			w.rec.close()
+		}
+		return
+	}
+	if w.paused {
+		// Do not compare against a frame from before the pause.
+		w.paused = false
+		w.det.Reset()
+		w.warmupUntil = f.Time.Add(controlSettle)
+	}
 	if w.resetDetect.Swap(false) {
 		w.det.Reset()
 		w.warmupUntil = f.Time.Add(controlSettle)

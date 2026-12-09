@@ -38,6 +38,7 @@ type Camera struct {
 	MotionPixels   int    `json:"motionPixels"` // changed pixels (of 160x120) that trigger an alert
 	Sensitivity    int    `json:"sensitivity"`  // per-pixel brightness delta, 1..255
 	AnalysisFPS    int    `json:"analysisFps"`  // frames per second decoded for motion detection, 1..2
+	Paused         bool   `json:"paused"`       // monitoring off: live view only, no detection, recording or alerts
 }
 
 // Telegram notification settings.

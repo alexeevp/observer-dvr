@@ -105,3 +105,25 @@
 }
 .tile-del:hover, .tile-del:focus-visible { background: var(--bs-danger); }
 .tile-del:disabled { opacity: .5; cursor: default; }
+.mon {
+  position: absolute;
+  right: 6px;
+  bottom: 6px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, .6);
+  color: #fff;
+  font-size: .75rem;
+  line-height: 1.4;
+  cursor: pointer;
+  user-select: none;
+}
+.mon .form-check-input {
+  float: none;
+  margin: 0;
+  cursor: pointer;
+}

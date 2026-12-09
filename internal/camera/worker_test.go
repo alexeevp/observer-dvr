@@ -113,3 +113,52 @@ func TestSetMonitoring(t *testing.T) {
 		}
 	}
 }
+
+// A temporary mute from the messenger buttons survives a settings save from
+// the UI and ends when alerts are turned on explicitly.
+func TestMuteFor(t *testing.T) {
+	store, err := config.Load(t.TempDir() + "/config.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := &Manager{cfg: store, log: slog.New(slog.NewTextHandler(io.Discard, nil)), workers: map[string]*worker{}}
+	w := &worker{m: m, id: "cam1", key: "key1", restart: make(chan struct{}, 1)}
+	cs := store.Camera("key1", "test")
+	w.cfg.Store(&cs)
+	m.workers["key1"] = w
+
+	if _, _, err := m.MuteFor("nope", time.Hour); err != ErrNotFound {
+		t.Fatalf("unknown camera: err = %v", err)
+	}
+	title, until, err := m.MuteFor("cam1", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if title != "test" || until.Before(time.Now().Add(59*time.Minute)) {
+		t.Fatalf("got %q until %v", title, until)
+	}
+	now := time.Now()
+	if !w.settings().AlertsMuted(now) || w.settings().AlertsMuted(until.Add(time.Second)) {
+		t.Fatal("mute window is wrong")
+	}
+	if store.Get().Cameras["key1"].MutedUntil != until.UnixMilli() {
+		t.Fatal("mute was not saved")
+	}
+
+	s := w.settings()
+	s.MutedUntil = 0 // the UI does not send it
+	if _, err := m.Update("cam1", s); err != nil {
+		t.Fatal(err)
+	}
+	if !w.settings().AlertsMuted(now) {
+		t.Fatal("settings save ended the temporary mute")
+	}
+
+	on := true
+	if _, err := m.SetMonitoring("cam1", nil, &on); err != nil {
+		t.Fatal(err)
+	}
+	if w.settings().AlertsMuted(now) || store.Get().Cameras["key1"].MutedUntil != 0 {
+		t.Fatal("turning alerts on did not end the temporary mute")
+	}
+}

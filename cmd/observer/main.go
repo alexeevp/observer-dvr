@@ -90,9 +90,10 @@ func run() error {
 	defer stop()
 
 	n := notify.New(cfg.Get, log)
+	cams := camera.NewManager(cfg, recs, n, log, *demo)
+	n.SetMuteHandler(cams.MuteFor)
 	go n.Run(ctx)
 
-	cams := camera.NewManager(cfg, recs, n, log, *demo)
 	camsDone := make(chan struct{})
 	go func() {
 		cams.Run(ctx)

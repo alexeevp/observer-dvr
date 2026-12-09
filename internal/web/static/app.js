@@ -27,6 +27,18 @@ function tpl(id) { return $(`#${id}`).content.firstElementChild.cloneNode(true);
 function fillSelect(sel, items, selected) {
   sel.replaceChildren(...items.map(([v, t]) => new Option(t, v, false, String(v) === String(selected))));
 }
+// tempMuteEnd returns the end of a camera's temporary alert mute (set from
+// the messenger buttons), or 0 if there is none.
+function tempMuteEnd(s) { return s.mutedUntil > Date.now() ? s.mutedUntil : 0; }
+// alertsOff reports whether motion alerts are off, permanently or temporarily.
+function alertsOff(s) { return !!s.muted || tempMuteEnd(s) > 0; }
+// paintMuted updates the "Alerts off" badge of a camera settings card.
+function paintMuted(card, s) {
+  const b = $('.muted', card);
+  b.classList.toggle('d-none', !!s.paused || !alertsOff(s));
+  const end = !s.muted && tempMuteEnd(s);
+  b.textContent = end ? `Alerts off until ${fmtTime(end).slice(0, 16)}` : 'Alerts off';
+}
 function frameName(ms) { return `${pad(ms, 13)}.jpg`; }
 
 // The session has expired or the password was changed elsewhere.
@@ -122,9 +134,9 @@ const Live = {
       const cam = this.cams.find(c => c.id === el.dataset.id);
       if (!cam) return;
       const s = cam.settings;
-      const body = btn.classList.contains('mon-detect') ? { detect: !!s.paused } : { notify: !!s.muted };
+      const body = btn.classList.contains('mon-detect') ? { detect: !!s.paused } : { notify: alertsOff(s) };
       const next = { ...s };
-      if ('detect' in body) next.paused = !body.detect; else next.muted = !body.notify;
+      if ('detect' in body) next.paused = !body.detect; else { next.muted = !body.notify; next.mutedUntil = 0; }
       box.dataset.busy = '1';
       btn.dataset.busy = '1';
       this.paintToggle(el, next);
@@ -142,7 +154,8 @@ const Live = {
   },
   paintToggle(el, s) {
     const box = $('.mon', el);
-    const detect = !s.paused, notify = detect && !s.muted;
+    const detect = !s.paused, notify = detect && !alertsOff(s);
+    const end = !s.muted && tempMuteEnd(s);
     const eye = $('.mon-detect', box), bell = $('.mon-notify', box);
     eye.classList.toggle('off', !detect);
     eye.setAttribute('aria-pressed', String(detect));
@@ -152,7 +165,9 @@ const Live = {
     bell.setAttribute('aria-pressed', String(notify));
     bell.setAttribute('aria-disabled', String(!detect));
     bell.title = !detect ? 'Motion notifications are off because motion detection is off'
-      : notify ? 'Motion notifications are on. Click to turn them off' : 'Motion notifications are off. Click to turn them on';
+      : notify ? 'Motion notifications are on. Click to turn them off'
+        : end ? `Motion notifications are muted until ${fmtTime(end).slice(0, 16)}. Click to turn them on`
+          : 'Motion notifications are off. Click to turn them on';
     bell.setAttribute('aria-label', 'Notify on motion');
   },
   enter() {
@@ -506,7 +521,7 @@ const Settings = {
     online.textContent = c.online ? 'Online' : 'Offline';
     online.classList.add(c.online ? 'text-bg-success' : 'text-bg-secondary');
     $('.paused', card).classList.toggle('d-none', !s.paused);
-    $('.muted', card).classList.toggle('d-none', s.paused || !s.muted);
+    paintMuted(card, s);
     set('.dev', c.node ? `${c.device} → ${c.node}` : c.device);
     set('.type', c.format ? `${c.type} · ${c.format} ${cur}` : c.type);
     if (c.error) {
@@ -653,7 +668,7 @@ const Settings = {
     try {
       const info = await api('PUT', `/api/cameras/${card.dataset.id}`, body);
       $('.paused', card).classList.toggle('d-none', !info.settings.paused);
-      $('.muted', card).classList.toggle('d-none', info.settings.paused || !info.settings.muted);
+      paintMuted(card, info.settings);
       toast('Camera settings saved');
     } catch (e) { toast(e.message, false); }
   },

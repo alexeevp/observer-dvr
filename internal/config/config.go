@@ -18,6 +18,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 
 	"observer/internal/motion"
 )
@@ -54,10 +55,19 @@ type Camera struct {
 	// Motion alerts off: motion is still detected and recorded, but no
 	// notification is sent. Kept while detection is off.
 	Muted bool `json:"muted"`
+	// Motion alerts are off until this Unix time in milliseconds; set from the
+	// mute buttons under a messenger alert. Detection and recording go on.
+	MutedUntil int64 `json:"mutedUntil,omitempty"`
 
 	// Legacy absolute threshold in pixels of the 160x120 grid, converted to
 	// MotionPercent on load.
 	MotionPixels int `json:"motionPixels,omitempty"`
+}
+
+// AlertsMuted reports whether motion alerts of the camera are off at t,
+// permanently or by a temporary mute.
+func (c Camera) AlertsMuted(t time.Time) bool {
+	return c.Muted || t.UnixMilli() < c.MutedUntil
 }
 
 // Telegram notification settings.

@@ -308,6 +308,7 @@ func (m *Manager) Update(id string, s config.Camera) (Info, error) {
 		}
 	}
 	old := w.settings()
+	s.MutedUntil = old.MutedUntil // owned by MuteFor and SetMonitoring
 	if err := m.cfg.Update(func(c *config.Config) {
 		cp := s
 		c.Cameras[w.key] = &cp
@@ -344,9 +345,10 @@ func (m *Manager) SetMonitoring(id string, detect, notify *bool) (Info, error) {
 		s.Paused = !*detect
 	}
 	if notify != nil {
-		s.Muted = !*notify
+		// An explicit choice in the UI also ends a temporary mute.
+		s.Muted, s.MutedUntil = !*notify, 0
 	}
-	if s.Paused == old.Paused && s.Muted == old.Muted {
+	if s.Paused == old.Paused && s.Muted == old.Muted && s.MutedUntil == old.MutedUntil {
 		return w.info(), nil
 	}
 	if err := m.cfg.Update(func(c *config.Config) {
@@ -358,6 +360,28 @@ func (m *Manager) SetMonitoring(id string, detect, notify *bool) (Info, error) {
 	w.setSettings(s)
 	m.logMonitoring(old, s)
 	return w.info(), nil
+}
+
+// MuteFor turns motion alerts of a camera off for d, replacing any earlier
+// temporary mute. Detection and recording go on. It returns the camera title
+// and the end of the mute.
+func (m *Manager) MuteFor(id string, d time.Duration) (string, time.Time, error) {
+	w, ok := m.byID(id)
+	if !ok {
+		return "", time.Time{}, ErrNotFound
+	}
+	until := time.Now().Add(d).Truncate(time.Second)
+	s := w.settings()
+	s.MutedUntil = until.UnixMilli()
+	if err := m.cfg.Update(func(c *config.Config) {
+		cp := s
+		c.Cameras[w.key] = &cp
+	}); err != nil {
+		return "", time.Time{}, err
+	}
+	w.setSettings(s)
+	m.log.Info("motion alerts muted", "camera", s.Title, "until", until.Format("2006-01-02 15:04:05"))
+	return s.Title, until, nil
 }
 
 func (m *Manager) logMonitoring(old, s config.Camera) {

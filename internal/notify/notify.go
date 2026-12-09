@@ -25,8 +25,11 @@ import (
 type Alert struct {
 	Time   time.Time
 	Camera string
-	Text   string
-	Image  []byte // JPEG, optional
+	// CameraID of a motion alert; when set and a mute handler is installed,
+	// the message carries buttons that mute this camera.
+	CameraID string
+	Text     string
+	Image    []byte // JPEG, optional
 }
 
 // Notifier queues alerts and delivers them in the background so capture
@@ -40,14 +43,21 @@ type Notifier struct {
 	matrixKey   string // homeserver|user|password the cached token belongs to
 	matrixToken string
 	matrixRooms map[string]string // configured room id or alias -> joined room id
+	matrixUser  string            // full user id of the logged-in account
+	matrixCams  map[string]string // alert event id -> camera id, for reactions
 	tgProxy     string            // proxy setting tgClient was built for
 	tgClient    *http.Client
+
+	mute MuteFunc
 }
 
 // New creates a notifier. cfg is called for every alert, so settings changes
 // apply immediately.
 func New(cfg func() config.Config, log *slog.Logger) *Notifier {
-	return &Notifier{cfg: cfg, log: log, ch: make(chan Alert, 32), matrixRooms: map[string]string{}}
+	return &Notifier{
+		cfg: cfg, log: log, ch: make(chan Alert, 32),
+		matrixRooms: map[string]string{}, matrixCams: map[string]string{},
+	}
 }
 
 // Send logs the alert and queues it for delivery. It never blocks.
@@ -64,8 +74,13 @@ func (n *Notifier) Send(a Alert) {
 	}
 }
 
-// Run delivers queued alerts until ctx is cancelled.
+// Run delivers queued alerts until ctx is cancelled. With a mute handler
+// installed it also receives presses of the mute buttons.
 func (n *Notifier) Run(ctx context.Context) {
+	if n.mute != nil {
+		go n.telegramPoll(ctx)
+		go n.matrixPoll(ctx)
+	}
 	for {
 		select {
 		case <-ctx.Done():
@@ -150,6 +165,9 @@ func (n *Notifier) telegram(ctx context.Context, t config.Telegram, a Alert) err
 		mw := multipart.NewWriter(&body)
 		_ = mw.WriteField("chat_id", t.ChatID)
 		_ = mw.WriteField("caption", a.Text)
+		if kb := n.telegramButtons(a); kb != "" {
+			_ = mw.WriteField("reply_markup", kb)
+		}
 		fw, _ := mw.CreateFormFile("photo", "alert.jpg")
 		_, _ = fw.Write(a.Image)
 		_ = mw.Close()
@@ -159,6 +177,9 @@ func (n *Notifier) telegram(ctx context.Context, t config.Telegram, a Alert) err
 		}
 	} else {
 		form := url.Values{"chat_id": {t.ChatID}, "text": {a.Text}}
+		if kb := n.telegramButtons(a); kb != "" {
+			form.Set("reply_markup", kb)
+		}
 		req, err = http.NewRequestWithContext(ctx, http.MethodPost, base+"sendMessage", strings.NewReader(form.Encode()))
 		if err == nil {
 			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -167,21 +188,47 @@ func (n *Notifier) telegram(ctx context.Context, t config.Telegram, a Alert) err
 	if err != nil {
 		return scrub(err, t.Token)
 	}
-	resp, err := client.Do(req)
+	return telegramDo(client, req, t.Token, nil)
+}
+
+// telegramCall calls a Bot API method with form parameters and decodes the
+// result into out (may be nil).
+func (n *Notifier) telegramCall(ctx context.Context, t config.Telegram, method string, form url.Values, out any) error {
+	client, err := n.telegramClient(t.Proxy)
+	if err != nil {
+		return err
+	}
+	u := "https://api.telegram.org/bot" + t.Token + "/" + method
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u, strings.NewReader(form.Encode()))
 	if err != nil {
 		return scrub(err, t.Token)
 	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	return telegramDo(client, req, t.Token, out)
+}
+
+func telegramDo(client *http.Client, req *http.Request, token string, out any) error {
+	resp, err := client.Do(req)
+	if err != nil {
+		return scrub(err, token)
+	}
 	defer resp.Body.Close()
 	var r struct {
-		OK          bool   `json:"ok"`
-		Description string `json:"description"`
+		OK          bool            `json:"ok"`
+		Description string          `json:"description"`
+		Result      json.RawMessage `json:"result"`
 	}
-	data, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	data, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if err := json.Unmarshal(data, &r); err != nil {
 		return fmt.Errorf("HTTP %d: unexpected response", resp.StatusCode)
 	}
 	if !r.OK {
 		return fmt.Errorf("HTTP %d: %s", resp.StatusCode, r.Description)
+	}
+	if out != nil {
+		if err := json.Unmarshal(r.Result, out); err != nil {
+			return fmt.Errorf("bad response: %w", err)
+		}
 	}
 	return nil
 }
@@ -242,11 +289,32 @@ func (n *Notifier) matrixSend(ctx context.Context, m config.Matrix, a Alert) err
 			"url":     up.ContentURI,
 			"info":    map[string]any{"mimetype": "image/jpeg", "size": len(a.Image)},
 		}
-		if err := matrixMessage(ctx, hs, token, room, img); err != nil {
+		if _, err := matrixSendEvent(ctx, hs, token, room, "m.room.message", img); err != nil {
 			return err
 		}
 	}
-	return matrixMessage(ctx, hs, token, room, map[string]any{"msgtype": "m.text", "body": a.Text})
+	msg := map[string]any{"msgtype": "m.text", "body": a.Text}
+	withButtons := a.CameraID != "" && n.mute != nil
+	if withButtons {
+		msg["body"] = a.Text + "\n" + matrixMuteHint
+		msg[matrixCameraField] = a.CameraID
+	}
+	id, err := matrixSendEvent(ctx, hs, token, room, "m.room.message", msg)
+	if err != nil || !withButtons {
+		return err
+	}
+	n.rememberMatrixAlert(id, a.CameraID)
+	// Seed the reactions so they can be pressed with one click.
+	for _, o := range muteOptions {
+		rel := map[string]any{"m.relates_to": map[string]any{
+			"rel_type": "m.annotation", "event_id": id, "key": o.emoji,
+		}}
+		if _, err := matrixSendEvent(ctx, hs, token, room, "m.reaction", rel); err != nil {
+			n.log.Warn("matrix: cannot add mute reaction", "err", err)
+			break
+		}
+	}
+	return nil
 }
 
 func (n *Notifier) matrixLogin(ctx context.Context, hs string, m config.Matrix) (string, error) {
@@ -267,12 +335,13 @@ func (n *Notifier) matrixLogin(ctx context.Context, hs string, m config.Matrix) 
 	})
 	var r struct {
 		AccessToken string `json:"access_token"`
+		UserID      string `json:"user_id"`
 	}
 	if err := matrixDo(ctx, http.MethodPost, hs+"/_matrix/client/v3/login", "", "application/json", body, &r); err != nil {
 		return "", fmt.Errorf("login: %w", err)
 	}
 	n.mu.Lock()
-	n.matrixKey, n.matrixToken = key, r.AccessToken
+	n.matrixKey, n.matrixToken, n.matrixUser = key, r.AccessToken, r.UserID
 	n.matrixRooms = map[string]string{}
 	n.mu.Unlock()
 	return r.AccessToken, nil
@@ -305,14 +374,21 @@ func (n *Notifier) matrixRoom(ctx context.Context, hs, token, room string) (stri
 	return r.RoomID, nil
 }
 
-func matrixMessage(ctx context.Context, hs, token, room string, content map[string]any) error {
+// matrixSendEvent sends a room event and returns its id.
+func matrixSendEvent(ctx context.Context, hs, token, room, typ string, content map[string]any) (string, error) {
 	body, _ := json.Marshal(content)
 	txn := fmt.Sprintf("observer-%d", time.Now().UnixNano())
-	u := hs + "/_matrix/client/v3/rooms/" + url.PathEscape(room) + "/send/m.room.message/" + txn
-	if err := matrixDo(ctx, http.MethodPut, u, token, "application/json", body, nil); err != nil {
-		return fmt.Errorf("send: %w", err)
+	u := hs + "/_matrix/client/v3/rooms/" + url.PathEscape(room) + "/send/" + url.PathEscape(typ) + "/" + txn
+	var r struct {
+		EventID string `json:"event_id"`
 	}
-	return nil
+	if err := matrixDo(ctx, http.MethodPut, u, token, "application/json", body, &r); err != nil {
+		if errors.Is(err, errUnauthorized) {
+			return "", err
+		}
+		return "", fmt.Errorf("send: %w", err)
+	}
+	return r.EventID, nil
 }
 
 func matrixDo(ctx context.Context, method, u, token, ctype string, body []byte, out any) error {

@@ -40,6 +40,8 @@ type Notifier struct {
 	matrixKey   string // homeserver|user|password the cached token belongs to
 	matrixToken string
 	matrixRooms map[string]string // configured room id or alias -> joined room id
+	tgProxy     string            // proxy setting tgClient was built for
+	tgClient    *http.Client
 }
 
 // New creates a notifier. cfg is called for every alert, so settings changes
@@ -109,19 +111,40 @@ func (n *Notifier) deliver(ctx context.Context, a Alert) error {
 
 // ---- Telegram ----
 
-func (n *Notifier) telegram(ctx context.Context, t config.Telegram, a Alert) error {
+// telegramClient returns the HTTP client for the configured proxy. The client
+// is reused until the proxy setting changes, so idle connections to the proxy
+// are pooled instead of piling up with every alert.
+func (n *Notifier) telegramClient(proxy string) (*http.Client, error) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.tgClient != nil && n.tgProxy == proxy {
+		return n.tgClient, nil
+	}
 	client := &http.Client{Timeout: 60 * time.Second}
-	if t.Proxy != "" {
-		u, err := url.Parse(t.Proxy)
+	if proxy != "" {
+		u, err := url.Parse(proxy)
 		if err != nil || u.Host == "" {
-			return fmt.Errorf("invalid proxy URL %q", t.Proxy)
+			return nil, errors.New("invalid proxy URL")
 		}
-		client.Transport = &http.Transport{Proxy: http.ProxyURL(u)}
+		tr := http.DefaultTransport.(*http.Transport).Clone()
+		tr.Proxy = http.ProxyURL(u)
+		client.Transport = tr
+	}
+	if n.tgClient != nil {
+		n.tgClient.CloseIdleConnections()
+	}
+	n.tgClient, n.tgProxy = client, proxy
+	return client, nil
+}
+
+func (n *Notifier) telegram(ctx context.Context, t config.Telegram, a Alert) error {
+	client, err := n.telegramClient(t.Proxy)
+	if err != nil {
+		return err
 	}
 	base := "https://api.telegram.org/bot" + t.Token + "/"
 
 	var req *http.Request
-	var err error
 	if len(a.Image) > 0 {
 		var body bytes.Buffer
 		mw := multipart.NewWriter(&body)

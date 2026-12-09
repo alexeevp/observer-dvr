@@ -8,6 +8,7 @@ import (
 	"image"
 	"image/jpeg"
 	"log/slog"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -146,7 +147,6 @@ func (w *worker) info() Info {
 
 // run captures until ctx is cancelled; w.cancel must be set by the caller.
 func (w *worker) run(ctx context.Context) {
-	defer w.rec.close()
 	for {
 		var err error
 		if w.m.demo {
@@ -222,10 +222,9 @@ func (w *worker) session(ctx context.Context) error {
 	var pix uint32
 	formats := dev.Formats()
 	for _, want := range []uint32{v4l2.PixFmtMJPEG, v4l2.PixFmtJPEG, v4l2.PixFmtYUYV} {
-		for _, f := range formats {
-			if f == want && pix == 0 {
-				pix = f
-			}
+		if slices.Contains(formats, want) {
+			pix = want
+			break
 		}
 	}
 	if pix == 0 {
@@ -242,16 +241,7 @@ func (w *worker) session(ctx context.Context) error {
 	if err := dev.SetFormat(pix, size); err != nil {
 		return err
 	}
-	if cs.Width != dev.Size.Width || cs.Height != dev.Size.Height {
-		// Remember the negotiated size so the UI shows the real value.
-		cs.Width, cs.Height = dev.Size.Width, dev.Size.Height
-		_ = w.m.cfg.Update(func(c *config.Config) {
-			if cc, ok := c.Cameras[w.key]; ok {
-				cc.Width, cc.Height = cs.Width, cs.Height
-			}
-		})
-		w.cfg.Store(&cs)
-	}
+	w.rememberSize(dev.Size)
 	if err := dev.SetFPS(cs.FPS); err != nil {
 		w.lg().Debug("cannot set frame rate, throttling in software", "err", err)
 	}
@@ -271,7 +261,7 @@ func (w *worker) session(ctx context.Context) error {
 	w.hasBrightness = hasBrightness
 	w.mu.Unlock()
 
-	w.applyControls(dev, cs)
+	w.applyControls(dev, w.settings())
 	if err := dev.Start(4); err != nil {
 		return err
 	}
@@ -290,6 +280,28 @@ func (w *worker) session(ctx context.Context) error {
 		}
 		return jpegx.FixMJPEG(data), nil
 	})
+}
+
+// rememberSize saves the negotiated frame size so the UI shows the real
+// value. Only Width and Height are changed: other settings may have been
+// updated through the API since the session started.
+func (w *worker) rememberSize(sz v4l2.Size) {
+	if s := w.settings(); s.Width == sz.Width && s.Height == sz.Height {
+		return
+	}
+	_ = w.m.cfg.Update(func(c *config.Config) {
+		if cc, ok := c.Cameras[w.key]; ok {
+			cc.Width, cc.Height = sz.Width, sz.Height
+		}
+	})
+	for {
+		old := w.cfg.Load()
+		s := *old
+		s.Width, s.Height = sz.Width, sz.Height
+		if w.cfg.CompareAndSwap(old, &s) {
+			return
+		}
+	}
 }
 
 func (w *worker) setOnline() {

@@ -53,6 +53,8 @@ type Store struct {
 	log   *slog.Logger
 	mu    sync.Mutex
 	items map[string]*Meta
+
+	diskWarnAt time.Time // last low-disk warning; used only by Enforce
 }
 
 // Open loads (and repairs) all incidents under dir.
@@ -176,6 +178,9 @@ func (s *Store) Get(id string) (Meta, []int64, error) {
 	return cp, frames, nil
 }
 
+// FrameName returns the file name of the frame captured at ms (Unix ms).
+func FrameName(ms int64) string { return fmt.Sprintf("%013d.jpg", ms) }
+
 // FramePath returns the file of a frame, validating the names.
 func (s *Store) FramePath(id, name string) (string, error) {
 	if !ValidID(id) || !frameRe.MatchString(name) {
@@ -232,7 +237,9 @@ func (s *Store) FreeBytes() (free, total int64) {
 
 // Enforce deletes the oldest finished incidents until the total size is under
 // maxBytes, nothing is older than keepDays (0 disables) and at least minFree
-// bytes are free on disk.
+// bytes are free on disk. Records are deleted for disk space only when that
+// actually frees enough: if other data filled the disk, wiping the archive
+// would not help, so the records are kept and a warning is logged instead.
 func (s *Store) Enforce(maxBytes int64, keepDays int, minFree int64) {
 	cutoff := int64(0)
 	if keepDays > 0 {
@@ -241,6 +248,21 @@ func (s *Store) Enforce(maxBytes int64, keepDays int, minFree int64) {
 	all := s.List("", 0, 0, 0) // newest first
 	_, total := s.Usage()
 	free, _ := s.FreeBytes()
+	var finished int64
+	for _, m := range all {
+		if m.Done {
+			finished += m.Bytes
+		}
+	}
+	diskCleanup := free >= 0 && free < minFree
+	if diskCleanup && minFree-free > finished {
+		diskCleanup = false
+		if time.Since(s.diskWarnAt) >= time.Hour {
+			s.diskWarnAt = time.Now()
+			s.log.Warn("retention: disk is almost full with other data, records are kept",
+				"free", free, "records", finished)
+		}
+	}
 	removed := 0
 	for i := len(all) - 1; i >= 0; i-- {
 		m := all[i]
@@ -249,7 +271,7 @@ func (s *Store) Enforce(maxBytes int64, keepDays int, minFree int64) {
 		}
 		tooOld := cutoff > 0 && m.End < cutoff
 		tooBig := total > maxBytes
-		lowDisk := free >= 0 && free < minFree
+		lowDisk := diskCleanup && free < minFree
 		if !tooOld && !tooBig && !lowDisk {
 			break
 		}
@@ -307,8 +329,7 @@ func (w *Writer) ID() string { return w.meta.ID }
 // Add writes one frame.
 func (w *Writer) Add(t time.Time, jpeg []byte) error {
 	ms := t.UnixMilli()
-	name := fmt.Sprintf("%013d.jpg", ms)
-	if err := os.WriteFile(filepath.Join(w.dir, name), jpeg, 0o640); err != nil {
+	if err := os.WriteFile(filepath.Join(w.dir, FrameName(ms)), jpeg, 0o640); err != nil {
 		return err
 	}
 	w.s.mu.Lock()

@@ -7,7 +7,6 @@ package v4l2
 import (
 	"errors"
 	"fmt"
-	"os"
 	"strings"
 	"time"
 	"unsafe"
@@ -278,9 +277,7 @@ type Device struct {
 	fd        int
 	bufs      [][]byte
 	streaming bool
-	Info      Info
-	Format    uint32
-	Size      Size
+	Size      Size // negotiated by SetFormat
 }
 
 // Open opens a capture device node.
@@ -298,7 +295,7 @@ func Open(path string) (*Device, error) {
 		unix.Close(fd)
 		return nil, fmt.Errorf("%s is not a streaming capture device", path)
 	}
-	return &Device{fd: fd, Info: info}, nil
+	return &Device{fd: fd}, nil
 }
 
 // Formats lists the supported pixel formats.
@@ -357,7 +354,6 @@ func (d *Device) SetFormat(pix uint32, s Size) error {
 	if f.Pix.PixelFormat != pix {
 		return fmt.Errorf("driver refused pixel format %s", FourCCString(pix))
 	}
-	d.Format = f.Pix.PixelFormat
 	d.Size = Size{int(f.Pix.Width), int(f.Pix.Height)}
 	return nil
 }
@@ -379,13 +375,6 @@ func (d *Device) QueryControl(id uint32) (Control, bool) {
 		return Control{}, false
 	}
 	return Control{Min: q.Minimum, Max: q.Maximum, Step: q.Step, Default: q.Default}, true
-}
-
-// GetControl reads a control value.
-func (d *Device) GetControl(id uint32) (int32, error) {
-	c := control{ID: id}
-	err := ioctl(d.fd, vidiocGCtrl, unsafe.Pointer(&c))
-	return c.Value, err
 }
 
 // SetControl writes a control value.
@@ -494,10 +483,4 @@ func (d *Device) Close() error {
 		return err
 	}
 	return nil
-}
-
-// Exists reports whether a device node path is still present.
-func Exists(path string) bool {
-	_, err := os.Stat(path)
-	return err == nil
 }

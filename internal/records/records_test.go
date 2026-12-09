@@ -55,3 +55,25 @@ func TestStoreLifecycle(t *testing.T) {
 		t.Fatal("path traversal accepted")
 	}
 }
+
+func TestEnforceKeepsRecordsWhenDiskIsFullOfOtherData(t *testing.T) {
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	s, err := Open(t.TempDir(), log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Date(2026, 12, 6, 14, 5, 7, 0, time.Local)
+	for i := 0; i < 3; i++ {
+		w, err := s.Begin(Meta{CameraID: "abc123"}, start.Add(time.Duration(i)*time.Hour))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = w.Add(start.Add(time.Duration(i)*time.Hour), []byte("jpegdata"))
+		_ = w.Close()
+	}
+	// Deleting every record cannot free this much, so none may be deleted.
+	s.Enforce(1<<40, 0, 1<<62)
+	if got := s.List("", 0, 0, 0); len(got) != 3 {
+		t.Fatalf("records deleted for a disk shortage they cannot fix: %d left", len(got))
+	}
+}

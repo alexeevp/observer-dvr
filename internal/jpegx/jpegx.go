@@ -4,6 +4,7 @@ package jpegx
 
 import (
 	"bytes"
+	"errors"
 	"image"
 	"image/jpeg"
 )
@@ -126,11 +127,7 @@ func YUYVToJPEG(data []byte, w, h, quality int) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-type shortErr struct{}
-
-func (shortErr) Error() string { return "frame is shorter than expected" }
-
-var errShort = shortErr{}
+var errShort = errors.New("frame is shorter than expected")
 
 // Thumbnail scales an image to fit into w x h (nearest neighbour, which is
 // plenty for a 320x240 preview) and encodes it as JPEG.

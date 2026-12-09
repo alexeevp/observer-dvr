@@ -419,17 +419,9 @@ func (s *Server) recordThumb(w http.ResponseWriter, r *http.Request) {
 			http.NotFound(w, r)
 			return
 		}
-		p, _ = s.Recs.FramePath(id, frameName(frames[0]))
+		p, _ = s.Recs.FramePath(id, records.FrameName(frames[0]))
 	}
 	serveJPEG(w, p, 3600)
-}
-
-func frameName(ms int64) string {
-	n := strconv.FormatInt(ms, 10)
-	for len(n) < 13 {
-		n = "0" + n
-	}
-	return n + ".jpg"
 }
 
 func (s *Server) recordFrame(w http.ResponseWriter, r *http.Request) {

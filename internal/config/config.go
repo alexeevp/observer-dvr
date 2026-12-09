@@ -205,9 +205,6 @@ func Load(path string) (*Store, error) {
 	return s, nil
 }
 
-// Path returns the file the store saves to.
-func (s *Store) Path() string { return s.path }
-
 // Get returns a deep copy of the current configuration.
 func (s *Store) Get() Config {
 	s.mu.RLock()

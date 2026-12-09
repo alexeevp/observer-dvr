@@ -7,7 +7,6 @@ import (
 	"image/jpeg"
 	"time"
 
-	"observer/internal/config"
 	"observer/internal/v4l2"
 )
 
@@ -19,15 +18,7 @@ var demoSizes = []v4l2.Size{{Width: 640, Height: 480}, {Width: 320, Height: 240}
 func (w *worker) demoSession(ctx context.Context) error {
 	cs := w.settings()
 	size := pickSize(demoSizes, v4l2.Size{Width: cs.Width, Height: cs.Height})
-	if cs.Width != size.Width || cs.Height != size.Height {
-		cs.Width, cs.Height = size.Width, size.Height
-		_ = w.m.cfg.Update(func(c *config.Config) {
-			if cc, ok := c.Cameras[w.key]; ok {
-				cc.Width, cc.Height = size.Width, size.Height
-			}
-		})
-		w.cfg.Store(&cs)
-	}
+	w.rememberSize(size)
 	w.mu.Lock()
 	w.format = "DEMO"
 	w.size = size

@@ -64,12 +64,15 @@ type Manager struct {
 	log    *slog.Logger
 	demo   bool
 
-	mu         sync.Mutex
-	workers    map[string]*worker // by device key
-	nonCapture map[string]bool    // key|node of nodes that are not capture devices
-	warned     map[string]bool    // key|node of nodes that could not be opened
-	wg         sync.WaitGroup
-	retention  chan struct{}
+	mu      sync.Mutex         // guards workers against the API handlers
+	workers map[string]*worker // by device key; written only by scan
+
+	// Used only by scan.
+	nonCapture map[string]bool // key|node of nodes that are not capture devices
+	warned     map[string]bool // key|node of nodes that could not be opened
+
+	wg        sync.WaitGroup
+	retention chan struct{}
 }
 
 // NewManager creates a manager. In demo mode two synthetic cameras are used
@@ -171,12 +174,17 @@ func (m *Manager) scan(ctx context.Context) {
 		nodes = discover()
 	}
 	present := map[string]devNode{}
+	pairs := map[string]bool{} // key|node
 	for _, d := range nodes {
 		present[d.key] = d
+		pairs[d.key+"|"+d.node] = true
 	}
 
+	// Only scan, on the Run goroutine, changes m.workers, so it reads the map
+	// without the lock. The lock is held just for the writes: probing devices
+	// and creating workers (which may write the config) must not block the
+	// API handlers that list cameras or serve snapshots.
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	for key, w := range m.workers {
 		if d, ok := present[key]; !ok || d.node != w.node {
 			w.stop()
@@ -184,13 +192,14 @@ func (m *Manager) scan(ctx context.Context) {
 			m.log.Info("camera disconnected", "camera", w.title(), "device", w.link)
 		}
 	}
+	m.mu.Unlock()
 	for k := range m.nonCapture {
-		if !presentPair(present, k) {
+		if !pairs[k] {
 			delete(m.nonCapture, k)
 		}
 	}
 	for k := range m.warned {
-		if !presentPair(present, k) {
+		if !pairs[k] {
 			delete(m.warned, k)
 		}
 	}
@@ -224,7 +233,9 @@ func (m *Manager) scan(ctx context.Context) {
 		w := newWorker(m, d, info)
 		wctx, cancel := context.WithCancel(ctx)
 		w.cancel = cancel
+		m.mu.Lock()
 		m.workers[d.key] = w
+		m.mu.Unlock()
 		m.wg.Add(1)
 		go func() {
 			defer m.wg.Done()
@@ -233,15 +244,6 @@ func (m *Manager) scan(ctx context.Context) {
 		}()
 		m.log.Info("camera connected", "camera", w.title(), "card", info.Card, "device", d.link, "node", d.node)
 	}
-}
-
-func presentPair(present map[string]devNode, pair string) bool {
-	for _, d := range present {
-		if d.key+"|"+d.node == pair {
-			return true
-		}
-	}
-	return false
 }
 
 func (m *Manager) byID(id string) (*worker, bool) {

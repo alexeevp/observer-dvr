@@ -110,23 +110,33 @@
   right: 6px;
   bottom: 6px;
   display: flex;
-  align-items: center;
-  gap: 6px;
-  margin: 0;
-  padding: 4px 8px;
+  gap: 2px;
+  padding: 2px;
   border-radius: 6px;
   background: rgba(0, 0, 0, .6);
+}
+.mon-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
   color: #fff;
-  font-size: .75rem;
-  line-height: 1.4;
-  cursor: pointer;
-  user-select: none;
-}
-.mon .form-check-input {
-  float: none;
-  margin: 0;
   cursor: pointer;
 }
+.mon-btn:hover, .mon-btn:focus-visible { background: rgba(255, 255, 255, .2); }
+.mon-btn .slash, .mon-btn .slash-gap { display: none; fill: none; stroke-linecap: round; }
+.mon-btn .slash { stroke: currentColor; stroke-width: 1.5; }
+.mon-btn .slash-gap { stroke: #000; stroke-width: 3.5; }
+.mon-btn.off { color: rgba(255, 255, 255, .65); }
+.mon-btn.off .slash, .mon-btn.off .slash-gap { display: inline; }
+.mon-btn[aria-disabled="true"] { opacity: .45; cursor: default; }
+.mon-btn[aria-disabled="true"]:hover { background: transparent; }
+.mon-btn[data-busy] { cursor: progress; }
 
 .zone-editor {
   position: relative;

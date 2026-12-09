@@ -94,7 +94,9 @@ func (r *recorder) begin(f Frame, changed motionLevel, title string) {
 	r.start, r.lastMotion = f.Time, f.Time
 
 	cooldown := time.Duration(w.m.cfg.Get().AlertCooldownSec) * time.Second
-	if r.lastAlert.IsZero() || f.Time.Sub(r.lastAlert) >= cooldown {
+	if w.settings().Muted {
+		w.lg().Info("motion detected, alerts are off for this camera", "percent", fmt.Sprintf("%.1f", changed.Percent))
+	} else if r.lastAlert.IsZero() || f.Time.Sub(r.lastAlert) >= cooldown {
 		r.lastAlert = f.Time
 		out.Update(func(m *records.Meta) { m.Alerted = true })
 		w.m.notify.Send(notify.Alert{

@@ -302,8 +302,6 @@ func (m *Manager) Update(id string, s config.Camera) (Info, error) {
 	if s.Title == "" {
 		s.Title = w.settings().Title
 	}
-	// Monitoring on/off is changed only through SetPaused.
-	s.Paused = w.settings().Paused
 	if s.Width != 0 || s.Height != 0 {
 		if !w.supportsSize(v4l2.Size{Width: s.Width, Height: s.Height}) {
 			return Info{}, fmt.Errorf("unsupported resolution %dx%d", s.Width, s.Height)
@@ -327,22 +325,30 @@ func (m *Manager) Update(id string, s config.Camera) (Info, error) {
 	default:
 		m.log.Info("camera settings saved", "camera", s.Title)
 	}
+	m.logMonitoring(old, s)
 	return w.info(), nil
 }
 
-// SetPaused turns motion monitoring of a camera off (paused) or on. While
-// paused the camera keeps streaming for the live view, but frames are not
-// analysed, recorded or alerted on.
-func (m *Manager) SetPaused(id string, paused bool) (Info, error) {
+// SetMonitoring turns motion detection and motion alerts of a camera on or
+// off; nil leaves a value unchanged. With detection off the camera keeps
+// streaming for the live view, but frames are not analysed, recorded or
+// alerted on. The alerts setting is kept while detection is off.
+func (m *Manager) SetMonitoring(id string, detect, notify *bool) (Info, error) {
 	w, ok := m.byID(id)
 	if !ok {
 		return Info{}, ErrNotFound
 	}
-	s := w.settings()
-	if s.Paused == paused {
+	old := w.settings()
+	s := old
+	if detect != nil {
+		s.Paused = !*detect
+	}
+	if notify != nil {
+		s.Muted = !*notify
+	}
+	if s.Paused == old.Paused && s.Muted == old.Muted {
 		return w.info(), nil
 	}
-	s.Paused = paused
 	if err := m.cfg.Update(func(c *config.Config) {
 		cp := s
 		c.Cameras[w.key] = &cp
@@ -350,10 +356,23 @@ func (m *Manager) SetPaused(id string, paused bool) (Info, error) {
 		return Info{}, err
 	}
 	w.setSettings(s)
-	if paused {
-		m.log.Info("monitoring paused", "camera", s.Title)
-	} else {
-		m.log.Info("monitoring resumed", "camera", s.Title)
-	}
+	m.logMonitoring(old, s)
 	return w.info(), nil
+}
+
+func (m *Manager) logMonitoring(old, s config.Camera) {
+	if old.Paused != s.Paused {
+		if s.Paused {
+			m.log.Info("motion detection turned off", "camera", s.Title)
+		} else {
+			m.log.Info("motion detection turned on", "camera", s.Title)
+		}
+	}
+	if old.Muted != s.Muted {
+		if s.Muted {
+			m.log.Info("motion alerts turned off", "camera", s.Title)
+		} else {
+			m.log.Info("motion alerts turned on", "camera", s.Title)
+		}
+	}
 }

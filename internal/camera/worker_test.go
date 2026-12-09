@@ -76,3 +76,40 @@ func TestPausedSkipsAnalysis(t *testing.T) {
 		t.Fatal("detector was not reset with a settle delay after resuming")
 	}
 }
+
+// Detection and alerts are switched separately; turning detection off keeps
+// the alerts setting, so it comes back when detection is turned on again.
+func TestSetMonitoring(t *testing.T) {
+	store, err := config.Load(t.TempDir() + "/config.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := &Manager{cfg: store, log: slog.New(slog.NewTextHandler(io.Discard, nil)), workers: map[string]*worker{}}
+	w := &worker{m: m, id: "cam1", key: "key1", restart: make(chan struct{}, 1)}
+	cs := store.Camera("key1", "test")
+	w.cfg.Store(&cs)
+	m.workers["key1"] = w
+
+	on, off := true, false
+	steps := []struct {
+		detect, notify      *bool
+		wantPaused, wantMut bool
+	}{
+		{nil, &off, false, true},
+		{&off, nil, true, true},
+		{nil, &on, true, false}, // alerts setting changes while detection is off
+		{&on, nil, false, false},
+	}
+	for i, st := range steps {
+		info, err := m.SetMonitoring("cam1", st.detect, st.notify)
+		if err != nil {
+			t.Fatal(err)
+		}
+		saved := store.Get().Cameras["key1"]
+		if info.Settings.Paused != st.wantPaused || info.Settings.Muted != st.wantMut ||
+			saved.Paused != st.wantPaused || saved.Muted != st.wantMut {
+			t.Fatalf("step %d: got paused=%v muted=%v, saved paused=%v muted=%v", i,
+				info.Settings.Paused, info.Settings.Muted, saved.Paused, saved.Muted)
+		}
+	}
+}

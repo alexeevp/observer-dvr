@@ -110,32 +110,50 @@ const Live = {
     });
     this.bindToggle($('#live-full'));
   },
-  // Monitoring switch in the bottom-right corner of a tile or the full view.
+  // Eye (motion detection) and bell (motion alerts) buttons in the
+  // bottom-right corner of a tile or the full view. The bell is inactive while
+  // detection is off; its own setting is kept on the server.
   bindToggle(el) {
-    const label = $('.mon', el);
-    const input = $('input', label);
-    label.addEventListener('click', e => e.stopPropagation());
-    input.addEventListener('change', async () => {
-      const id = el.dataset.id;
-      const on = input.checked;
-      label.dataset.busy = '1';
-      this.paintToggle(el, on);
+    const box = $('.mon', el);
+    box.addEventListener('click', async e => {
+      e.stopPropagation();
+      const btn = e.target.closest('.mon-btn');
+      if (!btn || box.dataset.busy || btn.getAttribute('aria-disabled') === 'true') return;
+      const cam = this.cams.find(c => c.id === el.dataset.id);
+      if (!cam) return;
+      const s = cam.settings;
+      const body = btn.classList.contains('mon-detect') ? { detect: !!s.paused } : { notify: !!s.muted };
+      const next = { ...s };
+      if ('detect' in body) next.paused = !body.detect; else next.muted = !body.notify;
+      box.dataset.busy = '1';
+      btn.dataset.busy = '1';
+      this.paintToggle(el, next);
       try {
-        const info = await api('PUT', `/api/cameras/${encodeURIComponent(id)}/monitoring`, { enabled: on });
-        const cam = this.cams.find(c => c.id === id);
-        if (cam) cam.settings = info.settings;
-      } catch (e) {
-        input.checked = !on;
-        this.paintToggle(el, !on);
-        toast(e.message, false);
+        const info = await api('PUT', `/api/cameras/${encodeURIComponent(cam.id)}/monitoring`, body);
+        cam.settings = info.settings;
+      } catch (err) {
+        toast(err.message, false);
       } finally {
-        delete label.dataset.busy;
+        delete box.dataset.busy;
+        delete btn.dataset.busy;
+        this.paintToggle(el, cam.settings);
       }
     });
   },
-  paintToggle(el, on) {
-    const label = $('.mon', el);
-    if (!label.dataset.busy) $('input', label).checked = on;
+  paintToggle(el, s) {
+    const box = $('.mon', el);
+    const detect = !s.paused, notify = detect && !s.muted;
+    const eye = $('.mon-detect', box), bell = $('.mon-notify', box);
+    eye.classList.toggle('off', !detect);
+    eye.setAttribute('aria-pressed', String(detect));
+    eye.title = detect ? 'Motion detection is on. Click to turn it off' : 'Motion detection is off. Click to turn it on';
+    eye.setAttribute('aria-label', 'Detect motion');
+    bell.classList.toggle('off', !notify);
+    bell.setAttribute('aria-pressed', String(notify));
+    bell.setAttribute('aria-disabled', String(!detect));
+    bell.title = !detect ? 'Motion notifications are off because motion detection is off'
+      : notify ? 'Motion notifications are on. Click to turn them off' : 'Motion notifications are off. Click to turn them on';
+    bell.setAttribute('aria-label', 'Notify on motion');
   },
   enter() {
     this.active = true;
@@ -173,7 +191,7 @@ const Live = {
         grid.appendChild(el);
       }
       $('.name', el).textContent = c.title;
-      if (!$('.mon', el).dataset.busy) this.paintToggle(el, !c.settings.paused);
+      if (!$('.mon', el).dataset.busy) this.paintToggle(el, c.settings);
       $('.rec', el).classList.toggle('d-none', !c.recording || !c.online);
       if (!c.online) this.setNoSignal(el, c.error || 'No signal');
     }
@@ -190,7 +208,7 @@ const Live = {
         this.due['full'] = 0;
       }
       $('.name', fullEl).textContent = c.title;
-      if (!$('.mon', fullEl).dataset.busy) this.paintToggle(fullEl, !c.settings.paused);
+      if (!$('.mon', fullEl).dataset.busy) this.paintToggle(fullEl, c.settings);
       $('.rec', fullEl).classList.toggle('d-none', !c.recording || !c.online);
       if (!c.online) this.setNoSignal(fullEl, c.error || 'No signal');
     } else {
@@ -488,6 +506,7 @@ const Settings = {
     online.textContent = c.online ? 'Online' : 'Offline';
     online.classList.add(c.online ? 'text-bg-success' : 'text-bg-secondary');
     $('.paused', card).classList.toggle('d-none', !s.paused);
+    $('.muted', card).classList.toggle('d-none', s.paused || !s.muted);
     set('.dev', c.node ? `${c.device} → ${c.node}` : c.device);
     set('.type', c.format ? `${c.type} · ${c.format} ${cur}` : c.type);
     if (c.error) {
@@ -518,6 +537,23 @@ const Settings = {
     set('.sens-val', s.sensitivity);
     fillSelect($('.afps', card), Array.from({ length: st.maxAnalysisFPS }, (_, i) => i + 1)
       .map(v => [v, `${v} frame${v > 1 ? 's' : ''} per second`]), s.analysisFps);
+
+    // Notify depends on Detect: with detection off it is shown unchecked and
+    // disabled, but its own value is kept and saved.
+    const detect = $('.detect', card), notify = $('.notify', card);
+    detect.id = `detect-${c.id}`;
+    notify.id = `notify-${c.id}`;
+    $('label', detect.parentElement).htmlFor = detect.id;
+    $('label', notify.parentElement).htmlFor = notify.id;
+    detect.checked = !s.paused;
+    card._notify = !s.muted;
+    const syncNotify = () => {
+      notify.disabled = !detect.checked;
+      notify.checked = detect.checked && card._notify;
+    };
+    syncNotify();
+    detect.addEventListener('change', syncNotify);
+    notify.addEventListener('change', () => { card._notify = notify.checked; });
 
     const syncBr = () => {
       $('.br-box', card).classList.toggle('d-none', auto.checked);
@@ -610,10 +646,14 @@ const Settings = {
       zones: card._zones,
       sensitivity: Number($('.sens', card).value),
       analysisFps: Number($('.afps', card).value),
+      paused: !$('.detect', card).checked,
+      muted: !card._notify,
     };
     if (!body.title) { toast('Enter a camera title', false); return; }
     try {
-      await api('PUT', `/api/cameras/${card.dataset.id}`, body);
+      const info = await api('PUT', `/api/cameras/${card.dataset.id}`, body);
+      $('.paused', card).classList.toggle('d-none', !info.settings.paused);
+      $('.muted', card).classList.toggle('d-none', info.settings.paused || !info.settings.muted);
       toast('Camera settings saved');
     } catch (e) { toast(e.message, false); }
   },

@@ -48,7 +48,12 @@ type Camera struct {
 	Zones       []motion.Zone `json:"zones"`
 	Sensitivity int           `json:"sensitivity"` // per-pixel brightness delta, 1..255
 	AnalysisFPS int           `json:"analysisFps"` // frames per second decoded for motion detection, 1..2
-	Paused      bool          `json:"paused"`      // monitoring off: live view only, no detection, recording or alerts
+	// Motion detection off: live view only, no frame analysis, recording or
+	// alerts. Saves the CPU spent on decoding frames.
+	Paused bool `json:"paused"`
+	// Motion alerts off: motion is still detected and recorded, but no
+	// notification is sent. Kept while detection is off.
+	Muted bool `json:"muted"`
 
 	// Legacy absolute threshold in pixels of the 160x120 grid, converted to
 	// MotionPercent on load.

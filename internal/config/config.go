@@ -82,6 +82,7 @@ type Config struct {
 	DataDir          string             `json:"dataDir"`
 	Auth             Auth               `json:"auth"`
 	AlertCooldownSec int                `json:"alertCooldownSec"`
+	WebAccessAlerts  bool               `json:"webAccessAlerts"` // alert on new web visits and failed logins
 	Storage          Storage            `json:"storage"`
 	Telegram         Telegram           `json:"telegram"`
 	Matrix           Matrix             `json:"matrix"`
@@ -94,6 +95,7 @@ func Default() Config {
 		Listen:           ":54654",
 		DataDir:          "/var/lib/observer",
 		AlertCooldownSec: 60,
+		WebAccessAlerts:  true,
 		Storage:          Storage{MaxGB: 20, KeepDays: 30},
 		Cameras:          map[string]*Camera{},
 	}

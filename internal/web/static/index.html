@@ -122,6 +122,13 @@ document.documentElement.dataset.bsTheme = matchMedia('(prefers-color-scheme: da
           <input id="alert-cooldown" type="number" min="0" class="form-control">
           <div class="form-text">Minimum time between alerts from one camera.</div>
         </div>
+        <div class="col-sm-6 col-lg-3">
+          <div class="form-check form-switch">
+            <input class="form-check-input" type="checkbox" role="switch" id="web-alerts">
+            <label class="form-check-label small" for="web-alerts">Alert on web access</label>
+          </div>
+          <div class="form-text">A new visit to this interface (after 30 minutes away) and failed logins.</div>
+        </div>
       </div>
       <p class="small text-secondary mt-3 mb-2">Alerts go to every configured messenger and are always written to the log with the ALERT level.</p>
       <button class="btn btn-primary save-settings">Save</button>

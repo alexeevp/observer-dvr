@@ -445,6 +445,7 @@ const Settings = {
     $('#mx-pass').value = s.matrix.password;
     $('#mx-room').value = s.matrix.roomId;
     $('#alert-cooldown').value = s.alertCooldownSec;
+    $('#web-alerts').checked = s.webAccessAlerts;
     $('#st-max').value = s.storage.maxGB;
     $('#st-days').value = s.storage.keepDays;
     $('#au-user').value = s.authUser;
@@ -555,6 +556,7 @@ const Settings = {
     if (p1 !== p2) { toast('Passwords do not match', false); throw new Error('Passwords do not match'); }
     const body = {
       alertCooldownSec: Number($('#alert-cooldown').value) || 0,
+      webAccessAlerts: $('#web-alerts').checked,
       storage: { maxGB: Number($('#st-max').value) || 20, keepDays: Number($('#st-days').value) || 0 },
       telegram: { token: $('#tg-token').value.trim(), chatId: $('#tg-chat').value.trim(), proxy: $('#tg-proxy').value.trim() },
       matrix: { homeserver: $('#mx-host').value.trim(), user: $('#mx-user').value.trim(), password: $('#mx-pass').value, roomId: $('#mx-room').value.trim() },

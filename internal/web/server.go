@@ -44,6 +44,7 @@ type Server struct {
 
 	authMu    sync.Mutex
 	authCache map[[32]byte]string // sha256(user:pass) -> password hash it was verified against
+	access    accessWatch
 }
 
 // Handler builds the HTTP handler.
@@ -140,6 +141,7 @@ func (s *Server) withAuth(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		a := s.Cfg.Get().Auth
 		if a.User == "" {
+			s.noteAccess(r, "")
 			h.ServeHTTP(w, r)
 			return
 		}
@@ -150,6 +152,7 @@ func (s *Server) withAuth(h http.Handler) http.Handler {
 			cached := s.authCache[key] == a.PasswordHash
 			s.authMu.Unlock()
 			if cached {
+				s.noteAccess(r, user)
 				h.ServeHTTP(w, r)
 				return
 			}
@@ -160,10 +163,16 @@ func (s *Server) withAuth(h http.Handler) http.Handler {
 				}
 				s.authCache[key] = a.PasswordHash
 				s.authMu.Unlock()
+				s.noteAccess(r, user)
 				h.ServeHTTP(w, r)
 				return
 			}
+		}
+		// A request without credentials is the browser asking for them, not a
+		// failed login.
+		if ok {
 			s.Log.Warn("web login failed", "user", user, "remote", r.RemoteAddr)
+			s.noteFailedLogin(r, user)
 		}
 		w.Header().Set("WWW-Authenticate", `Basic realm="Observer", charset="UTF-8"`)
 		http.Error(w, "Unauthorized", http.StatusUnauthorized)
@@ -260,6 +269,7 @@ func (s *Server) setMonitoring(w http.ResponseWriter, r *http.Request) {
 
 type settingsView struct {
 	AlertCooldownSec int             `json:"alertCooldownSec"`
+	WebAccessAlerts  bool            `json:"webAccessAlerts"`
 	Storage          config.Storage  `json:"storage"`
 	Telegram         config.Telegram `json:"telegram"`
 	Matrix           config.Matrix   `json:"matrix"`
@@ -285,6 +295,7 @@ func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {
 	c := s.Cfg.Get()
 	v := settingsView{
 		AlertCooldownSec: c.AlertCooldownSec,
+		WebAccessAlerts:  c.WebAccessAlerts,
 		Storage:          c.Storage,
 		Telegram:         c.Telegram,
 		Matrix:           c.Matrix,
@@ -325,6 +336,7 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	err := s.Cfg.Update(func(c *config.Config) {
 		c.AlertCooldownSec = v.AlertCooldownSec
+		c.WebAccessAlerts = v.WebAccessAlerts
 		c.Storage = v.Storage
 		v.Telegram.Token = unmask(v.Telegram.Token, c.Telegram.Token)
 		c.Telegram = v.Telegram

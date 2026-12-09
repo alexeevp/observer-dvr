@@ -36,7 +36,9 @@ type Meta struct {
 	Frames     int    `json:"frames"`
 	Bytes      int64  `json:"bytes"`
 	PeakPixels int    `json:"peakPixels"`
-	Done       bool   `json:"done"`
+	// Peak changed share of the detection area, percent.
+	PeakPercent float64 `json:"peakPercent,omitempty"`
+	Done        bool    `json:"done"`
 }
 
 var (

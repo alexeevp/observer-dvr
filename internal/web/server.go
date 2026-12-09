@@ -199,16 +199,18 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 	count, used := s.Recs.Usage()
 	free, total := s.Recs.FreeBytes()
 	writeJSON(w, http.StatusOK, map[string]any{
-		"version":        s.Version,
-		"uptimeSec":      int(time.Since(s.Started).Seconds()),
-		"records":        count,
-		"recordsBytes":   used,
-		"diskFree":       free,
-		"diskTotal":      total,
-		"minFPS":         config.MinFPS,
-		"maxFPS":         config.MaxFPS,
-		"motionPixels":   config.MaxMotionPixels,
-		"maxAnalysisFPS": config.MaxAnalysisFPS,
+		"version":          s.Version,
+		"uptimeSec":        int(time.Since(s.Started).Seconds()),
+		"records":          count,
+		"recordsBytes":     used,
+		"diskFree":         free,
+		"diskTotal":        total,
+		"minFPS":           config.MinFPS,
+		"maxFPS":           config.MaxFPS,
+		"minMotionPercent": config.MinMotionPercent,
+		"maxMotionPercent": config.MaxMotionPercent,
+		"maxZones":         config.MaxZones,
+		"maxAnalysisFPS":   config.MaxAnalysisFPS,
 	})
 }
 

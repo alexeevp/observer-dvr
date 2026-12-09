@@ -16,7 +16,7 @@ Telegram and/or Matrix. Everything is managed from a web UI on port **54654**.
 | Stage | Details |
 |---|---|
 | Capture | Each camera is read directly through V4L2. MJPEG is preferred, so frames arrive already compressed and cost almost no CPU. Cameras that only offer YUYV are encoded to JPEG. The frame rate is 1–5 fps per camera. |
-| Detection | Once a second (configurable: twice) a frame is analysed. Only the DC coefficients of the JPEG luma blocks are decoded: each is the average brightness of an 8×8 block, so a 1280×720 frame yields a 160×90 brightness map without a full decode. The map is scaled to a 160×120 grid. A pixel counts as changed when its brightness differs from the previous grid by more than **Sensitivity**, after removing the global brightness shift (so auto exposure does not trigger alerts). Motion is reported when the number of changed pixels reaches **Motion threshold**. If a camera produces a JPEG variant this fast path does not support (progressive, 12‑bit), Observer switches that camera to full decoding and logs it. Detection pauses for a few seconds after a camera starts or its brightness changes. |
+| Detection | Once a second (configurable: twice) a frame is analysed. Only the DC coefficients of the JPEG luma blocks are decoded: each is the average brightness of an 8×8 block, so a 1280×720 frame yields a 160×90 brightness map without a full decode. The map is scaled to a 160×120 grid. If **Detection zones** are set, only grid pixels inside them are compared. A pixel counts as changed when its brightness differs from the previous grid by more than **Sensitivity**, after removing the global brightness shift (the median change, so auto exposure does not trigger alerts). Motion is reported when the changed pixels reach **Motion threshold** percent of the detection area. If a camera produces a JPEG variant this fast path does not support (progressive, 12‑bit), Observer switches that camera to full decoding and logs it. Detection pauses for a few seconds after a camera starts or its brightness changes. |
 | Recording | The last 5 seconds of frames are always kept in memory. When motion starts they are written to disk together with the following frames, until there has been no motion for 5 seconds. Incidents longer than 10 minutes are split. Every frame is a separate JPEG file, so a power loss loses at most one frame. |
 | Alerts | The first frame of an incident is sent to every configured messenger. **Alert cooldown** limits alerts from one camera; incidents are still recorded during the cooldown. Every alert is also written to the log with the custom `ALERT` level, which is how alerts are visible when no messenger is configured. **Alert on web access** (on by default) also sends an alert when someone opens the web UI after 30 minutes away (user, IP address and browser) and on failed logins, at most once per 30 minutes per address. |
 | Retention | The oldest records are deleted when the total size exceeds the limit, when they are older than the configured number of days, or when less than 1 GB of disk space is left. |
@@ -63,7 +63,8 @@ static.
 | Frame Rate | 1–5 fps. Used for the live view and recordings. The camera is asked for this rate and extra frames are dropped. |
 | AutoBrightness | On: brightness at the camera default plus automatic exposure and gain. Off: the Brightness slider sets the V4L2 brightness control. Disabled if the camera has no such control. |
 | Resolution | Sizes reported by the camera for the selected format. 1280×720 is chosen by default when available. |
-| Motion threshold | Number of changed pixels out of 19,200 (160×120) that starts an incident. 300 (about 1.5 % of the frame) is a good start; increase it if trees or rain cause alerts. |
+| Motion threshold | Share of the detection area, in percent (0.1–100), that must change to start an incident. The area is the union of the zones, or the whole frame without zones. 1.5 % is a good start; increase it if trees or rain cause alerts. Older configs with a pixel threshold are converted automatically. |
+| Detection zones | Up to 16 rectangles drawn over a camera frame. Motion outside them is ignored: use them to skip a road, trees or a neighbour's window. No zones means the whole frame. The threshold is relative to the zone area, so a small zone needs a correspondingly small moving object. |
 | Sensitivity | Brightness change (0–255) a pixel needs to count as changed. Lower is more sensitive. 20–30 suits most cameras; raise it for noisy cameras at night. |
 | Motion analysis | Frames checked for motion per second: 1 (default) or 2. Two catch objects that cross the whole view in under a second, at twice the CPU cost. |
 
@@ -224,7 +225,7 @@ go run ./cmd/observer -demo -config /tmp/observer.json -data /tmp/observer -list
 |---|---|
 | Camera is not listed | `ls -l /dev/v4l/by-id/` on the server; the log shows "cannot open video device" on permission problems. |
 | "No signal" | The camera stopped sending frames; Observer reconnects every 3 seconds. Several MJPEG cameras on one USB 2.0 controller may exceed its bandwidth: lower the resolution or use different ports. |
-| Too many alerts | Raise Motion threshold or Sensitivity, or the alert cooldown. |
+| Too many alerts | Draw detection zones around the area you care about, raise Motion threshold or Sensitivity, or the alert cooldown. |
 | No alerts | Look for `ALERT` lines in Logs. If they exist, the messenger settings are wrong; the log shows the reason. |
 
 ## Project layout

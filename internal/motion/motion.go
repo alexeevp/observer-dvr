@@ -4,8 +4,13 @@
 // averaging (which also removes most sensor noise). The detector counts the
 // pixels whose brightness changed by more than the sensitivity threshold
 // compared to the previous analysed frame. The global brightness shift
-// between frames is subtracted first, so auto exposure adjustments and
-// clouds do not trigger alerts.
+// between frames (the median difference, so a large moving object does not
+// skew it) is subtracted first, so auto exposure adjustments and clouds do
+// not trigger alerts.
+//
+// Detection can be limited to zones: rectangles in frame-relative
+// coordinates. Pixels outside every zone are ignored, both for counting
+// changes and for the brightness shift.
 package motion
 
 import "image"
@@ -79,19 +84,93 @@ func luma(img image.Image, x, y int) uint8 {
 	return uint8((19595*r + 38470*g + 7471*b + 1<<15) >> 24)
 }
 
-// Diff returns the number of pixels that changed by more than threshold.
-func Diff(prev, cur []uint8, threshold int) int {
-	if len(prev) != len(cur) || len(cur) == 0 {
+// Zone is a detection rectangle in frame-relative coordinates (0..1).
+type Zone struct {
+	X float64 `json:"x"`
+	Y float64 `json:"y"`
+	W float64 `json:"w"`
+	H float64 `json:"h"`
+}
+
+// Mask selects the analysis pixels taking part in detection. A nil Mask
+// means the whole frame.
+type Mask []bool
+
+// NewMask rasterizes zones onto the analysis grid. A pixel belongs to the
+// mask when its centre lies inside a zone; every non-empty zone covers at
+// least one pixel. No zones give a nil (whole frame) mask.
+func NewMask(zones []Zone) Mask {
+	if len(zones) == 0 {
+		return nil
+	}
+	m := make(Mask, Pixels)
+	for _, z := range zones {
+		x0, x1 := span(z.X, z.W, Width)
+		y0, y1 := span(z.Y, z.H, Height)
+		for y := y0; y < y1; y++ {
+			for x := x0; x < x1; x++ {
+				m[y*Width+x] = true
+			}
+		}
+	}
+	return m
+}
+
+// span converts a relative interval to grid cells [lo, hi).
+func span(pos, size float64, n int) (lo, hi int) {
+	lo = int(pos*float64(n) + 0.5)
+	hi = int((pos+size)*float64(n) + 0.5)
+	lo = max(0, min(lo, n-1))
+	hi = max(lo+1, min(hi, n))
+	return lo, hi
+}
+
+// Area returns the number of analysis pixels in the mask.
+func (m Mask) Area() int {
+	if m == nil {
+		return Pixels
+	}
+	n := 0
+	for _, on := range m {
+		if on {
+			n++
+		}
+	}
+	return n
+}
+
+// Diff returns the number of pixels inside the mask that changed by more
+// than threshold.
+func Diff(prev, cur []uint8, mask Mask, threshold int) int {
+	if len(prev) != len(cur) || len(cur) == 0 || (mask != nil && len(mask) != len(cur)) {
 		return 0
 	}
-	var sp, sc int
+	// Histogram of differences, offset by 255.
+	var hist [511]int
+	n := 0
 	for i := range cur {
-		sp += int(prev[i])
-		sc += int(cur[i])
+		if mask != nil && !mask[i] {
+			continue
+		}
+		hist[int(cur[i])-int(prev[i])+255]++
+		n++
 	}
-	shift := (sc - sp) / len(cur)
+	if n == 0 {
+		return 0
+	}
+	shift, seen := 0, 0
+	for v, c := range hist {
+		seen += c
+		if 2*seen >= n {
+			shift = v - 255
+			break
+		}
+	}
 	changed := 0
 	for i := range cur {
+		if mask != nil && !mask[i] {
+			continue
+		}
 		d := int(cur[i]) - int(prev[i]) - shift
 		if d < 0 {
 			d = -d
@@ -111,15 +190,16 @@ type Detector struct {
 // Reset forgets the previous frame (used after camera start or control changes).
 func (d *Detector) Reset() { d.prev = nil }
 
-// Check returns the number of changed pixels. ok is false for the first frame
-// after a reset, when there is nothing to compare with.
-func (d *Detector) Check(img image.Image, threshold int) (changed int, ok bool) {
+// Check returns the number of changed pixels inside the mask. ok is false
+// for the first frame after a reset, when there is nothing to compare with.
+// The whole frame is kept, so a mask change needs no reset.
+func (d *Detector) Check(img image.Image, mask Mask, threshold int) (changed int, ok bool) {
 	cur := Downscale(img)
 	if d.prev == nil {
 		d.prev = cur
 		return 0, false
 	}
-	changed = Diff(d.prev, cur, threshold)
+	changed = Diff(d.prev, cur, mask, threshold)
 	d.prev = cur
 	return changed, true
 }

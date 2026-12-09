@@ -55,6 +55,9 @@ type worker struct {
 
 	// Owned by the capture goroutine.
 	det         motion.Detector
+	mask        motion.Mask   // detection mask built from maskZones
+	maskZones   []motion.Zone // zones the mask was built from
+	maskArea    int           // analysis pixels in mask
 	rec         recorder
 	lastDetect  time.Time
 	warmupUntil time.Time
@@ -420,6 +423,7 @@ func (w *worker) handle(f Frame) {
 		w.warmupUntil = f.Time.Add(controlSettle)
 	}
 	changed, analysed := 0, false
+	w.updateMask(cs.Zones)
 	// 10% tolerance: frames arrive with jitter, and a strict comparison would
 	// skip every other frame when the analysis rate equals the frame rate.
 	detectEvery := time.Second / time.Duration(cs.AnalysisFPS) * 9 / 10
@@ -432,14 +436,35 @@ func (w *worker) handle(f Frame) {
 				w.lg().Warn("cannot decode frame", "err", err, "count", w.decodeErrs)
 			}
 		} else {
-			changed, analysed = w.det.Check(img, cs.Sensitivity)
+			changed, analysed = w.det.Check(img, w.mask, cs.Sensitivity)
 		}
 	}
-	isMotion := analysed && changed >= cs.MotionPixels
-	if isMotion {
-		w.lg().Debug("motion", "pixels", changed, "threshold", cs.MotionPixels)
+	percent := 0.0
+	if analysed && w.maskArea > 0 {
+		percent = float64(changed) * 100 / float64(w.maskArea)
 	}
-	w.rec.feed(f, isMotion, changed, cs.Title)
+	isMotion := analysed && percent >= cs.MotionPercent
+	if isMotion {
+		w.lg().Debug("motion", "percent", fmt.Sprintf("%.1f", percent), "pixels", changed, "threshold", cs.MotionPercent)
+	}
+	w.rec.feed(f, isMotion, motionLevel{Pixels: changed, Percent: percent}, cs.Title)
+}
+
+// motionLevel is how much of the detection area changed.
+type motionLevel struct {
+	Pixels  int
+	Percent float64
+}
+
+// updateMask rebuilds the detection mask when the zones change. The
+// detector keeps whole frames, so no reset is needed.
+func (w *worker) updateMask(zones []motion.Zone) {
+	if w.maskArea > 0 && slices.Equal(zones, w.maskZones) {
+		return
+	}
+	w.maskZones = slices.Clone(zones)
+	w.mask = motion.NewMask(zones)
+	w.maskArea = w.mask.Area()
 }
 
 // analysisImage returns the image used for motion detection. Normally only

@@ -68,6 +68,21 @@ async function loadFrame(img, url) {
   return { t, rec };
 }
 
+// zoneArea returns the share of the frame, in percent, covered by zones,
+// counted on the 160x120 analysis grid like the server does.
+function zoneArea(zones) {
+  const W = 160, H = 120, grid = new Uint8Array(W * H);
+  const span = (p, size, n) => {
+    const lo = Math.max(0, Math.min(Math.floor(p * n + 0.5), n - 1));
+    return [lo, Math.max(lo + 1, Math.min(Math.floor((p + size) * n + 0.5), n))];
+  };
+  for (const z of zones) {
+    const [x0, x1] = span(z.x, z.w, W), [y0, y1] = span(z.y, z.h, H);
+    for (let y = y0; y < y1; y++) grid.fill(1, y * W + x0, y * W + x1);
+  }
+  return grid.reduce((a, v) => a + v, 0) * 100 / (W * H);
+}
+
 // ---------- Live ----------
 const MON_TOGGLE = '<label class="mon form-switch" title="Motion monitoring: detection, recording and alerts"><input type="checkbox" class="form-check-input" role="switch" aria-label="Motion monitoring"><svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" fill="currentColor" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 16a2 2 0 0 0 2-2H6a2 2 0 0 0 2 2M8 1.918l-.797.161A4 4 0 0 0 4 6c0 .628-.134 2.197-.459 3.742-.16.767-.376 1.566-.663 2.258h10.244c-.287-.692-.502-1.49-.663-2.258C12.134 8.197 12 6.628 12 6a4 4 0 0 0-3.203-3.92zM14.22 12c.223.447.481.801.78 1H1c.299-.199.557-.553.78-1C2.68 10.2 3 6.88 3 6c0-2.42 1.72-4.44 4.005-4.901a1 1 0 1 1 1.99 0A5 5 0 0 1 13 6c0 .88.32 4.2 1.22 6"/></svg></label>';
 
@@ -500,9 +515,9 @@ const Settings = {
               ${c.hasBrightness ? '' : '<div class="form-text">This camera has no brightness control.</div>'}
             </div>
             <div class="col-md-6">
-              <label class="form-label mb-1">Motion threshold, pixels</label>
-              <input type="number" class="form-control mp" min="1" max="${st.motionPixels}" value="${s.motionPixels}">
-              <div class="form-text">Changed pixels out of ${st.motionPixels.toLocaleString('en')} (160×120 analysis grid) needed to raise an alert.</div>
+              <label class="form-label mb-1">Motion threshold, %</label>
+              <input type="number" class="form-control mp" min="${st.minMotionPercent}" max="${st.maxMotionPercent}" step="0.1" value="${s.motionPercent}">
+              <div class="form-text">Share of the detection area (the zones, or the whole frame without zones) that must change to raise an alert. 1–2% suits most scenes.</div>
             </div>
             <div class="col-md-6">
               <label class="form-label mb-1">Sensitivity: <b class="sens-val">${s.sensitivity}</b></label>
@@ -515,7 +530,6 @@ const Settings = {
                 .map(v => `<option value="${v}" ${v === s.analysisFps ? 'selected' : ''}>${v} frame${v > 1 ? 's' : ''} per second</option>`).join('')}</select>
               <div class="form-text">How often frames are checked for motion. Each check costs one JPEG decode, the main CPU cost.</div>
             </div>
-          </div>
           <button class="btn btn-primary mt-3 save-cam">Save</button>
         </div>
       </div>`;
@@ -530,7 +544,67 @@ const Settings = {
       $('.br', card).addEventListener('input', e => { $('.br-val', card).textContent = `${e.target.value}%`; });
       $('.sens', card).addEventListener('input', e => { $('.sens-val', card).textContent = e.target.value; });
       $('.save-cam', card).addEventListener('click', () => this.saveCamera(card));
+      this.initZones(card, cam);
     });
+  },
+  // Zone editor: drag on the frame to add a rectangle, × removes one.
+  // Zones are stored in frame-relative coordinates (0..1).
+  initZones(card, cam) {
+    const max = this.status.maxZones;
+    const editor = $('.zone-editor', card), layer = $('.zone-layer', card), img = $('img', editor);
+    card._zones = (cam.settings.zones || []).map(z => ({ ...z }));
+    const render = () => {
+      layer.innerHTML = card._zones.map((z, i) => `<div class="zone" style="left:${z.x * 100}%;top:${z.y * 100}%;width:${z.w * 100}%;height:${z.h * 100}%">` +
+        `<button type="button" class="zone-del" data-i="${i}" aria-label="Remove zone ${i + 1}">×</button></div>`).join('');
+      const n = card._zones.length;
+      $('.zone-hint', card).textContent = n
+        ? `${n} zone${n > 1 ? 's' : ''}, ${zoneArea(card._zones).toFixed(1)}% of the frame. Motion outside the zones is ignored.` +
+          (n >= max ? ` Maximum ${max} zones.` : ' Drag to add another.')
+        : 'No zones: the whole frame is analysed. Drag on the image to limit detection to an area.';
+      $('.zone-clear', card).disabled = !n;
+    };
+    const pos = e => {
+      const r = layer.getBoundingClientRect();
+      return { x: Math.min(Math.max((e.clientX - r.left) / r.width, 0), 1), y: Math.min(Math.max((e.clientY - r.top) / r.height, 0), 1) };
+    };
+    let start = null, draft = null;
+    const rect = (a, b) => ({ x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), w: Math.abs(a.x - b.x), h: Math.abs(a.y - b.y) });
+    layer.addEventListener('click', e => {
+      const del = e.target.closest('.zone-del');
+      if (!del) return;
+      card._zones.splice(Number(del.dataset.i), 1);
+      render();
+    });
+    layer.addEventListener('pointerdown', e => {
+      if (e.button !== 0 || e.target.closest('.zone-del')) return;
+      if (card._zones.length >= max) { toast(`At most ${max} zones`, false); return; }
+      start = pos(e);
+      draft = document.createElement('div');
+      draft.className = 'zone draft';
+      layer.append(draft);
+      layer.setPointerCapture(e.pointerId);
+      e.preventDefault();
+    });
+    layer.addEventListener('pointermove', e => {
+      if (!start) return;
+      const z = rect(start, pos(e));
+      Object.assign(draft.style, { left: `${z.x * 100}%`, top: `${z.y * 100}%`, width: `${z.w * 100}%`, height: `${z.h * 100}%` });
+    });
+    const finish = e => {
+      if (!start) return;
+      const z = rect(start, pos(e));
+      start = null;
+      draft.remove();
+      if (e.type === 'pointerup' && z.w >= 0.02 && z.h >= 0.02) card._zones.push(z);
+      render();
+    };
+    layer.addEventListener('pointerup', finish);
+    layer.addEventListener('pointercancel', finish);
+    $('.zone-clear', card).addEventListener('click', () => { card._zones = []; render(); });
+    render();
+    if (cam.online) {
+      loadFrame(img, `/api/cameras/${cam.id}/snapshot`).then(() => editor.classList.add('loaded')).catch(() => {});
+    }
   },
   async saveCamera(card) {
     const [w, h] = $('.res', card).value.split('x').map(Number);
@@ -541,7 +615,8 @@ const Settings = {
       brightness: Number($('.br', card).value),
       width: w || 0,
       height: h || 0,
-      motionPixels: Number($('.mp', card).value),
+      motionPercent: Number($('.mp', card).value),
+      zones: card._zones,
       sensitivity: Number($('.sens', card).value),
       analysisFps: Number($('.afps', card).value),
     };

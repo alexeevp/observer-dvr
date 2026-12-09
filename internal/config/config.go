@@ -10,21 +10,28 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"syscall"
+
+	"observer/internal/motion"
 )
 
 // Limits shared with the web UI.
 const (
-	MinFPS          = 1
-	MaxFPS          = 5
-	DefaultFPS      = 2
-	MaxMotionPixels = 160 * 120
-	MaxAnalysisFPS  = 2
+	MinFPS           = 1
+	MaxFPS           = 5
+	DefaultFPS       = 2
+	MinMotionPercent = 0.1
+	MaxMotionPercent = 100
+	MaxAnalysisFPS   = 2
+	MaxZones         = 16
+	minZoneSize      = 0.01 // smaller zones (relative to the frame) are dropped
 )
 
 // Camera holds per-camera settings, keyed by the stable device key.
@@ -35,10 +42,17 @@ type Camera struct {
 	Brightness     int    `json:"brightness"` // percent, used when AutoBrightness is off
 	Width          int    `json:"width"`      // 0 = choose automatically
 	Height         int    `json:"height"`
-	MotionPixels   int    `json:"motionPixels"` // changed pixels (of 160x120) that trigger an alert
-	Sensitivity    int    `json:"sensitivity"`  // per-pixel brightness delta, 1..255
-	AnalysisFPS    int    `json:"analysisFps"`  // frames per second decoded for motion detection, 1..2
-	Paused         bool   `json:"paused"`       // monitoring off: live view only, no detection, recording or alerts
+	// Changed share of the detection area, in percent, that triggers an alert.
+	MotionPercent float64 `json:"motionPercent"`
+	// Detection zones; empty means the whole frame.
+	Zones       []motion.Zone `json:"zones"`
+	Sensitivity int           `json:"sensitivity"` // per-pixel brightness delta, 1..255
+	AnalysisFPS int           `json:"analysisFps"` // frames per second decoded for motion detection, 1..2
+	Paused      bool          `json:"paused"`      // monitoring off: live view only, no detection, recording or alerts
+
+	// Legacy absolute threshold in pixels of the 160x120 grid, converted to
+	// MotionPercent on load.
+	MotionPixels int `json:"motionPixels,omitempty"`
 }
 
 // Telegram notification settings.
@@ -108,7 +122,7 @@ func DefaultCamera(title string) Camera {
 		FPS:            DefaultFPS,
 		AutoBrightness: true,
 		Brightness:     50,
-		MotionPixels:   300,
+		MotionPercent:  1.5,
 		Sensitivity:    25,
 		AnalysisFPS:    1,
 	}
@@ -129,12 +143,41 @@ func (c *Camera) Normalize() {
 	c.Title = strings.TrimSpace(c.Title)
 	c.FPS = clamp(c.FPS, MinFPS, MaxFPS)
 	c.Brightness = clamp(c.Brightness, 0, 100)
-	c.MotionPixels = clamp(c.MotionPixels, 1, MaxMotionPixels)
+	if c.MotionPercent == 0 && c.MotionPixels > 0 {
+		c.MotionPercent = float64(c.MotionPixels) * 100 / motion.Pixels
+	}
+	c.MotionPixels = 0
+	if c.MotionPercent == 0 {
+		c.MotionPercent = DefaultCamera("").MotionPercent
+	}
+	c.MotionPercent = math.Round(min(max(c.MotionPercent, MinMotionPercent), MaxMotionPercent)*10) / 10
+	c.Zones = normalizeZones(c.Zones)
 	c.Sensitivity = clamp(c.Sensitivity, 1, 255)
 	c.AnalysisFPS = clamp(c.AnalysisFPS, 1, MaxAnalysisFPS)
 	if c.Width < 0 || c.Height < 0 {
 		c.Width, c.Height = 0, 0
 	}
+}
+
+// normalizeZones clips zones to the frame, drops tiny or broken ones and
+// limits their number.
+func normalizeZones(in []motion.Zone) []motion.Zone {
+	out := make([]motion.Zone, 0, len(in))
+	for _, z := range in {
+		if len(out) == MaxZones {
+			break
+		}
+		if math.IsNaN(z.X + z.Y + z.W + z.H) {
+			continue
+		}
+		x0, y0 := min(max(z.X, 0), 1), min(max(z.Y, 0), 1)
+		x1, y1 := min(max(z.X+z.W, 0), 1), min(max(z.Y+z.H, 0), 1)
+		if x1-x0 < minZoneSize || y1-y0 < minZoneSize {
+			continue
+		}
+		out = append(out, motion.Zone{X: x0, Y: y0, W: x1 - x0, H: y1 - y0})
+	}
+	return out
 }
 
 func (c *Config) normalize() {
@@ -177,6 +220,7 @@ func (c Config) clone() Config {
 	out.Cameras = make(map[string]*Camera, len(c.Cameras))
 	for k, v := range c.Cameras {
 		cp := *v
+		cp.Zones = slices.Clone(v.Zones)
 		out.Cameras[k] = &cp
 	}
 	return out

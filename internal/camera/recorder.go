@@ -28,7 +28,7 @@ type recorder struct {
 	writeErr   bool
 }
 
-func (r *recorder) feed(f Frame, isMotion bool, changed int, title string) {
+func (r *recorder) feed(f Frame, isMotion bool, changed motionLevel, title string) {
 	if r.out == nil {
 		r.ring = append(r.ring, f)
 		cut := 0
@@ -50,8 +50,9 @@ func (r *recorder) feed(f Frame, isMotion bool, changed int, title string) {
 	if isMotion {
 		r.lastMotion = f.Time
 		r.out.Update(func(m *records.Meta) {
-			if changed > m.PeakPixels {
-				m.PeakPixels = changed
+			if changed.Percent > m.PeakPercent {
+				m.PeakPercent = changed.Percent
+				m.PeakPixels = changed.Pixels
 			}
 		})
 	}
@@ -60,14 +61,15 @@ func (r *recorder) feed(f Frame, isMotion bool, changed int, title string) {
 	}
 }
 
-func (r *recorder) begin(f Frame, changed int, title string) {
+func (r *recorder) begin(f Frame, changed motionLevel, title string) {
 	w := r.w
 	out, err := w.m.recs.Begin(records.Meta{
-		CameraKey:  w.key,
-		CameraID:   w.id,
-		Camera:     title,
-		AlertAt:    f.Time.UnixMilli(),
-		PeakPixels: changed,
+		CameraKey:   w.key,
+		CameraID:    w.id,
+		Camera:      title,
+		AlertAt:     f.Time.UnixMilli(),
+		PeakPixels:  changed.Pixels,
+		PeakPercent: changed.Percent,
 	}, f.Time)
 	if err != nil {
 		w.lg().Error("cannot start recording", "err", err)
@@ -98,12 +100,12 @@ func (r *recorder) begin(f Frame, changed int, title string) {
 		w.m.notify.Send(notify.Alert{
 			Time:   f.Time,
 			Camera: title,
-			Text: fmt.Sprintf("Motion detected: %s at %s (%d px changed)",
-				title, f.Time.Format("2006-01-02 15:04:05"), changed),
+			Text: fmt.Sprintf("Motion detected: %s at %s (%.1f%% of the detection area changed)",
+				title, f.Time.Format("2006-01-02 15:04:05"), changed.Percent),
 			Image: f.JPEG,
 		})
 	} else {
-		w.lg().Info("motion detected, alert suppressed by cooldown", "pixels", changed)
+		w.lg().Info("motion detected, alert suppressed by cooldown", "percent", fmt.Sprintf("%.1f", changed.Percent))
 	}
 	w.lg().Info("recording started", "record", out.ID())
 }

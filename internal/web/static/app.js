@@ -181,6 +181,10 @@ const Live = {
 };
 
 // ---------- Records ----------
+const TRASH_ICON = '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" viewBox="0 0 16 16" aria-hidden="true">' +
+  '<path d="M5.5 5.5A.5.5 0 0 1 6 6v6a.5.5 0 0 1-1 0V6a.5.5 0 0 1 .5-.5m2.5 0a.5.5 0 0 1 .5.5v6a.5.5 0 0 1-1 0V6a.5.5 0 0 1 .5-.5m3 .5a.5.5 0 0 0-1 0v6a.5.5 0 0 0 1 0z"/>' +
+  '<path d="M14.5 3a1 1 0 0 1-1 1H13v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V4h-.5a1 1 0 0 1-1-1V2a1 1 0 0 1 1-1H6a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1h3.5a1 1 0 0 1 1 1zM4.118 4 4 4.059V13a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1V4.059L11.882 4zM2.5 3h11V2h-11z"/></svg>';
+
 const Records = {
   limit: 60,
   items: [],
@@ -264,9 +268,33 @@ const Records = {
         <span class="ov ov-tl">${esc(r.camera)}</span>
         <span class="ov ov-tr ${r.done ? '' : 'rec'}">${r.done ? fmtDur(r.end - r.start) : 'REC'}</span>
         <span class="ov ov-bl">${fmtTime(r.alertAt || r.start)}</span>
+        ${r.done ? `<button type="button" class="tile-del" title="Delete record" aria-label="Delete record">${TRASH_ICON}</button>` : ''}
       </div>`).join('');
     $$('.tile', grid).forEach(el => el.addEventListener('click', () => this.open(el.dataset.id)));
+    $$('.tile-del', grid).forEach(btn => btn.addEventListener('click', e => {
+      e.stopPropagation();
+      this.quickDelete(btn.closest('.tile'), btn);
+    }));
     $('#rec-empty').classList.toggle('d-none', this.items.length > 0);
+  },
+  async quickDelete(tile, btn) {
+    const id = tile.dataset.id;
+    btn.disabled = true;
+    try {
+      await api('DELETE', `/api/records/${encodeURIComponent(id)}`);
+    } catch (e) {
+      btn.disabled = false;
+      toast(e.message, false);
+      return;
+    }
+    tile.remove();
+    this.items = this.items.filter(r => r.id !== id);
+    $('#rec-empty').classList.toggle('d-none', this.items.length > 0);
+    try {
+      const st = await api('GET', '/api/status');
+      $('#rec-usage').textContent = `${st.records} record${st.records === 1 ? '' : 's'}, ` +
+        `${fmtBytes(st.recordsBytes)} · ${fmtBytes(st.diskFree)} free`;
+    } catch { /* usage line refreshes with the next list load */ }
   },
   async open(id) {
     let data;

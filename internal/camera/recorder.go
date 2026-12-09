@@ -1,8 +1,9 @@
 package camera
 
 import (
+	"bytes"
 	"fmt"
-	"image"
+	"image/jpeg"
 	"time"
 
 	"observer/internal/jpegx"
@@ -27,7 +28,7 @@ type recorder struct {
 	writeErr   bool
 }
 
-func (r *recorder) feed(f Frame, isMotion bool, changed int, img image.Image, title string) {
+func (r *recorder) feed(f Frame, isMotion bool, changed int, title string) {
 	if r.out == nil {
 		r.ring = append(r.ring, f)
 		cut := 0
@@ -38,7 +39,7 @@ func (r *recorder) feed(f Frame, isMotion bool, changed int, img image.Image, ti
 			r.ring = append(r.ring[:0], r.ring[cut:]...)
 		}
 		if isMotion {
-			r.begin(f, changed, img, title)
+			r.begin(f, changed, title)
 		}
 		return
 	}
@@ -59,7 +60,7 @@ func (r *recorder) feed(f Frame, isMotion bool, changed int, img image.Image, ti
 	}
 }
 
-func (r *recorder) begin(f Frame, changed int, img image.Image, title string) {
+func (r *recorder) begin(f Frame, changed int, title string) {
 	w := r.w
 	out, err := w.m.recs.Begin(records.Meta{
 		CameraKey:  w.key,
@@ -81,7 +82,8 @@ func (r *recorder) begin(f Frame, changed int, img image.Image, title string) {
 		}
 	}
 	r.ring = r.ring[:0]
-	if img != nil {
+	// Full decode once per incident for the preview shown in Records.
+	if img, err := jpeg.Decode(bytes.NewReader(f.JPEG)); err == nil {
 		if th, err := jpegx.Thumbnail(img, 320, 240); err == nil {
 			_ = out.SetThumb(th)
 		}

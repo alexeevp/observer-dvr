@@ -57,6 +57,7 @@ type worker struct {
 	lastDetect  time.Time
 	warmupUntil time.Time
 	decodeErrs  int
+	fullDecode  bool // camera JPEGs need the full decoder (see analysisImage)
 }
 
 func newWorker(m *Manager, d devNode, info v4l2.Info) *worker {
@@ -341,6 +342,7 @@ func (w *worker) applyControlsLive() {
 // frames are dropped before they are copied or converted.
 func (w *worker) loop(ctx context.Context, fps int, read func(want func() bool) ([]byte, error)) error {
 	w.det.Reset()
+	w.fullDecode = false
 	w.warmupUntil = time.Now().Add(warmup)
 	interval := time.Second / time.Duration(fps)
 	var last time.Time
@@ -389,26 +391,45 @@ func (w *worker) handle(f Frame) {
 		w.warmupUntil = f.Time.Add(controlSettle)
 	}
 	changed, analysed := 0, false
-	var img image.Image
 	// 10% tolerance: frames arrive with jitter, and a strict comparison would
 	// skip every other frame when the analysis rate equals the frame rate.
 	detectEvery := time.Second / time.Duration(cs.AnalysisFPS) * 9 / 10
 	if f.Time.After(w.warmupUntil) && f.Time.Sub(w.lastDetect) >= detectEvery {
 		w.lastDetect = f.Time
-		im, err := jpeg.Decode(bytes.NewReader(f.JPEG))
+		img, err := w.analysisImage(f.JPEG)
 		if err != nil {
 			w.decodeErrs++
 			if w.decodeErrs%100 == 1 {
 				w.lg().Warn("cannot decode frame", "err", err, "count", w.decodeErrs)
 			}
 		} else {
-			img = im
-			changed, analysed = w.det.Check(im, cs.Sensitivity)
+			changed, analysed = w.det.Check(img, cs.Sensitivity)
 		}
 	}
 	isMotion := analysed && changed >= cs.MotionPixels
 	if isMotion {
 		w.lg().Debug("motion", "pixels", changed, "threshold", cs.MotionPixels)
 	}
-	w.rec.feed(f, isMotion, changed, img, cs.Title)
+	w.rec.feed(f, isMotion, changed, cs.Title)
+}
+
+// analysisImage returns the image used for motion detection. Normally only
+// the DC coefficients of the luma blocks are decoded (a 1/8-scale image, 3-4
+// times cheaper than a full decode). If the camera's JPEG variant is not
+// supported, the session switches to full decoding for good: mixing the two
+// methods between consecutive frames would show up as false motion.
+func (w *worker) analysisImage(data []byte) (image.Image, error) {
+	if !w.fullDecode {
+		img, err := jpegx.LumaDC(data)
+		if err == nil {
+			return img, nil
+		}
+		if !errors.Is(err, jpegx.ErrUnsupported) {
+			return nil, err
+		}
+		w.fullDecode = true
+		w.det.Reset()
+		w.lg().Info("fast motion analysis is not supported for this camera's JPEG format, using full decoding", "reason", err)
+	}
+	return jpeg.Decode(bytes.NewReader(data))
 }

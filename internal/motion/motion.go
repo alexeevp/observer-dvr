@@ -23,9 +23,17 @@ func Downscale(img image.Image) []uint8 {
 	b := img.Bounds()
 	sw, sh := b.Dx(), b.Dy()
 	if sw < Width || sh < Height {
+		// Nearest-neighbour upscaling, e.g. the 160x90 DC image of a 720p frame.
+		g, isGray := img.(*image.Gray)
 		for y := 0; y < Height; y++ {
+			sy := b.Min.Y + y*sh/Height
 			for x := 0; x < Width; x++ {
-				out[y*Width+x] = luma(img, b.Min.X+x*sw/Width, b.Min.Y+y*sh/Height)
+				sx := b.Min.X + x*sw/Width
+				if isGray {
+					out[y*Width+x] = g.Pix[(sy-g.Rect.Min.Y)*g.Stride+sx-g.Rect.Min.X]
+				} else {
+					out[y*Width+x] = luma(img, sx, sy)
+				}
 			}
 		}
 		return out

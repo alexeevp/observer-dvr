@@ -1,6 +1,6 @@
 # Observer
 
-Observer is a lightweight motion monitor for USB cameras on Ubuntu Server.
+Observer is a simple **lightweight** motion monitor for USB cameras on Ubuntu Server.
 It captures frames from every connected camera, detects motion, records
 each incident with a 5‑second pre‑roll and sends alerts with a snapshot to
 Telegram and/or Matrix. Everything is managed from a web UI on port **54654**.

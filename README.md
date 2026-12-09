@@ -11,6 +11,31 @@ Telegram and/or Matrix. Everything is managed from a web UI on port **54654**.
 - Web UI built with Bootstrap 5, embedded in the binary, works on phones.
 - Login form with a password; a session lasts two weeks.
 
+## Why Observer
+
+Most self‑hosted camera tools are either full NVR suites (motion/motionEye,
+ZoneMinder, Frigate) or scripts that glue Telegram onto `motion`, `ffmpeg`
+or OpenCV. Observer is built for one job, watching a few USB cameras on a
+small server, and does it with nothing else installed:
+
+- **One file to deploy.** A single static binary: no Python, no OpenCV, no
+  ffmpeg, no Docker, no database. Cameras are read directly through V4L2.
+- **Very low footprint.** Two cameras in demo mode use about 4.5 % of one
+  CPU core and 22 MB of RAM, so an old laptop or a Celeron mini PC is
+  enough.
+- **Fast motion detection without decoding.** Only the DC coefficients of
+  the JPEG luma blocks are read, which gives a brightness map about 3×
+  faster than a full decode and matches it within one brightness level.
+- **Telegram and Matrix.** Alerts with a snapshot go to either or both;
+  Matrix support is rare among similar tools.
+- **Control from the messenger.** Mute a camera for 1 or 8 hours with a
+  button under the alert, without opening the web UI.
+- **Hot‑plug cameras.** Plug a camera in and it appears within two seconds;
+  settings follow the camera, not its `/dev/videoN` number.
+- **Detection zones** to ignore roads, trees or a neighbour's window.
+- **Login alerts.** Every password login to the web UI, and failed attempts,
+  can be reported to the messenger.
+
 ## How it works
 
 | Stage | Details |
@@ -128,7 +153,7 @@ Host cams
 Then run:
 
 ```bash
-./install.sh cams
+deploy/install.sh cams
 ```
 
 The script asks for the web UI user name and password, downloads Bootstrap
@@ -148,12 +173,12 @@ Open `http://<server-ip>:54654/`. If `ufw` is active, allow the port:
 sudo ufw allow 54654/tcp
 ```
 
-For an ARM server, run `GOARCH=arm64 ./install.sh cams`.
+For an ARM server, run `GOARCH=arm64 deploy/install.sh cams`.
 
 ## Updating
 
 ```bash
-./update.sh cams
+deploy/update.sh cams
 ```
 
 The binary is rebuilt and replaced and the service restarted. The
@@ -256,8 +281,7 @@ internal/notify/     Telegram and Matrix delivery
 internal/web/        HTTP API and embedded UI (static/)
 internal/config/     configuration file and password hashing
 internal/logx/       slog handler with ALERT level and in-memory buffer
-deploy/              systemd unit and the server-side install script
-scripts/common.sh    build and deploy helpers used by install.sh and update.sh
+deploy/              install/update scripts, build and deploy helpers, systemd unit
 ```
 
 Run the tests with `go test ./...`.

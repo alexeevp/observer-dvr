@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # Builds Observer locally and installs it on an Ubuntu server over SSH.
 #
-# Usage: ./install.sh [ssh-alias]
+# Usage: deploy/install.sh [ssh-alias]
 # The alias is a host from ~/.ssh/config (or user@host). The remote user
 # needs sudo rights.
 set -euo pipefail
-cd "$(dirname "$0")"
-# shellcheck source=scripts/common.sh
-source scripts/common.sh
+cd "$(dirname "$0")/.."
+# shellcheck source=deploy/common.sh
+source deploy/common.sh
 
 SERVER="${1:-}"
 if [[ -z "$SERVER" ]]; then

@@ -2,11 +2,11 @@
 # Rebuilds Observer and updates it on the server. Configuration and records
 # are kept.
 #
-# Usage: ./update.sh [ssh-alias]
+# Usage: deploy/update.sh [ssh-alias]
 set -euo pipefail
-cd "$(dirname "$0")"
-# shellcheck source=scripts/common.sh
-source scripts/common.sh
+cd "$(dirname "$0")/.."
+# shellcheck source=deploy/common.sh
+source deploy/common.sh
 
 SERVER="${1:-}"
 if [[ -z "$SERVER" ]]; then

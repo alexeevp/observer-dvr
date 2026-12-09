@@ -1,0 +1,325 @@
+// Package camera discovers USB cameras, captures frames, runs motion
+// detection and records incidents. Cameras are hot-pluggable: the device
+// list is rescanned every two seconds.
+package camera
+
+import (
+	"context"
+	"crypto/sha1"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"sort"
+	"sync"
+	"time"
+
+	"observer/internal/config"
+	"observer/internal/notify"
+	"observer/internal/records"
+	"observer/internal/v4l2"
+)
+
+const (
+	scanInterval      = 2 * time.Second
+	retentionInterval = 10 * time.Minute
+	minFreeBytes      = 1 << 30
+)
+
+// Frame is one captured JPEG image.
+type Frame struct {
+	Time time.Time
+	JPEG []byte
+}
+
+// Info is the public state of a camera.
+type Info struct {
+	ID            string        `json:"id"`
+	Title         string        `json:"title"`
+	Device        string        `json:"device"` // stable path (by-id / by-path)
+	Node          string        `json:"node"`   // current /dev/videoN
+	Type          string        `json:"type"`
+	Online        bool          `json:"online"`
+	Error         string        `json:"error,omitempty"`
+	Format        string        `json:"format"`
+	Width         int           `json:"width"`
+	Height        int           `json:"height"`
+	Resolutions   []string      `json:"resolutions"`
+	HasBrightness bool          `json:"hasBrightness"`
+	LastFrame     int64         `json:"lastFrame"`
+	Settings      config.Camera `json:"settings"`
+}
+
+// ErrNotFound is returned for unknown camera ids.
+var ErrNotFound = errors.New("camera not found")
+
+// Manager owns all camera workers.
+type Manager struct {
+	cfg    *config.Store
+	recs   *records.Store
+	notify *notify.Notifier
+	log    *slog.Logger
+	demo   bool
+
+	mu         sync.Mutex
+	workers    map[string]*worker // by device key
+	nonCapture map[string]bool    // key|node of nodes that are not capture devices
+	warned     map[string]bool    // key|node of nodes that could not be opened
+	wg         sync.WaitGroup
+	retention  chan struct{}
+}
+
+// NewManager creates a manager. In demo mode two synthetic cameras are used
+// instead of real devices.
+func NewManager(cfg *config.Store, recs *records.Store, n *notify.Notifier, log *slog.Logger, demo bool) *Manager {
+	return &Manager{
+		cfg: cfg, recs: recs, notify: n, log: log, demo: demo,
+		workers:    map[string]*worker{},
+		nonCapture: map[string]bool{},
+		warned:     map[string]bool{},
+		retention:  make(chan struct{}, 1),
+	}
+}
+
+// Run scans for cameras and enforces retention until ctx is cancelled.
+func (m *Manager) Run(ctx context.Context) {
+	m.enforceRetention()
+	m.scan(ctx)
+	scan := time.NewTicker(scanInterval)
+	ret := time.NewTicker(retentionInterval)
+	defer scan.Stop()
+	defer ret.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			m.mu.Lock()
+			for _, w := range m.workers {
+				w.stop()
+			}
+			m.mu.Unlock()
+			m.wg.Wait()
+			return
+		case <-scan.C:
+			m.scan(ctx)
+		case <-ret.C:
+			m.enforceRetention()
+		case <-m.retention:
+			m.enforceRetention()
+		}
+	}
+}
+
+func (m *Manager) kickRetention() {
+	select {
+	case m.retention <- struct{}{}:
+	default:
+	}
+}
+
+func (m *Manager) enforceRetention() {
+	st := m.cfg.Get().Storage
+	m.recs.Enforce(int64(st.MaxGB*(1<<30)), st.KeepDays, minFreeBytes)
+}
+
+type devNode struct {
+	key  string // stable identifier used in the config
+	link string // stable path shown in the UI
+	node string // resolved /dev/videoN
+}
+
+func discover() []devNode {
+	seen := map[string]bool{}
+	var out []devNode
+	for _, dir := range []string{"/dev/v4l/by-id", "/dev/v4l/by-path"} {
+		entries, _ := os.ReadDir(dir)
+		for _, e := range entries {
+			link := filepath.Join(dir, e.Name())
+			node, err := filepath.EvalSymlinks(link)
+			if err != nil || seen[node] {
+				continue
+			}
+			seen[node] = true
+			out = append(out, devNode{key: e.Name(), link: link, node: node})
+		}
+	}
+	nodes, _ := filepath.Glob("/dev/video*")
+	sort.Strings(nodes)
+	for _, node := range nodes {
+		if !seen[node] {
+			out = append(out, devNode{key: filepath.Base(node), link: node, node: node})
+		}
+	}
+	return out
+}
+
+func idFor(key string) string {
+	h := sha1.Sum([]byte(key))
+	return hex.EncodeToString(h[:4])
+}
+
+func (m *Manager) scan(ctx context.Context) {
+	var nodes []devNode
+	if m.demo {
+		nodes = []devNode{
+			{key: "demo-1", link: "demo://camera-1", node: "demo://camera-1"},
+			{key: "demo-2", link: "demo://camera-2", node: "demo://camera-2"},
+		}
+	} else {
+		nodes = discover()
+	}
+	present := map[string]devNode{}
+	for _, d := range nodes {
+		present[d.key] = d
+	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for key, w := range m.workers {
+		if d, ok := present[key]; !ok || d.node != w.node {
+			w.stop()
+			delete(m.workers, key)
+			m.log.Info("camera disconnected", "camera", w.title(), "device", w.link)
+		}
+	}
+	for k := range m.nonCapture {
+		if !presentPair(present, k) {
+			delete(m.nonCapture, k)
+		}
+	}
+	for k := range m.warned {
+		if !presentPair(present, k) {
+			delete(m.warned, k)
+		}
+	}
+	for _, d := range nodes {
+		if _, ok := m.workers[d.key]; ok {
+			continue
+		}
+		pair := d.key + "|" + d.node
+		if m.nonCapture[pair] {
+			continue
+		}
+		var info v4l2.Info
+		if m.demo {
+			info = v4l2.Info{Driver: "demo", Card: "Synthetic camera " + d.key[len(d.key)-1:], Capture: true}
+		} else {
+			var err error
+			info, err = v4l2.QueryInfo(d.node)
+			if err != nil {
+				if !m.warned[pair] {
+					m.warned[pair] = true
+					m.log.Warn("cannot open video device", "device", d.node, "err", err)
+				}
+				continue
+			}
+		}
+		if !info.Capture {
+			m.nonCapture[pair] = true
+			m.log.Debug("skipping non-capture video node", "device", d.node, "card", info.Card)
+			continue
+		}
+		w := newWorker(m, d, info)
+		wctx, cancel := context.WithCancel(ctx)
+		w.cancel = cancel
+		m.workers[d.key] = w
+		m.wg.Add(1)
+		go func() {
+			defer m.wg.Done()
+			defer cancel()
+			w.run(wctx)
+		}()
+		m.log.Info("camera connected", "camera", w.title(), "card", info.Card, "device", d.link, "node", d.node)
+	}
+}
+
+func presentPair(present map[string]devNode, pair string) bool {
+	for _, d := range present {
+		if d.key+"|"+d.node == pair {
+			return true
+		}
+	}
+	return false
+}
+
+func (m *Manager) byID(id string) (*worker, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, w := range m.workers {
+		if w.id == id {
+			return w, true
+		}
+	}
+	return nil, false
+}
+
+// List returns all connected cameras ordered by title.
+func (m *Manager) List() []Info {
+	m.mu.Lock()
+	ws := make([]*worker, 0, len(m.workers))
+	for _, w := range m.workers {
+		ws = append(ws, w)
+	}
+	m.mu.Unlock()
+	out := make([]Info, 0, len(ws))
+	for _, w := range ws {
+		out = append(out, w.info())
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Title != out[j].Title {
+			return out[i].Title < out[j].Title
+		}
+		return out[i].ID < out[j].ID
+	})
+	return out
+}
+
+// Snapshot returns the latest frame of a camera.
+func (m *Manager) Snapshot(id string) (Frame, bool) {
+	w, ok := m.byID(id)
+	if !ok {
+		return Frame{}, false
+	}
+	f := w.latest.Load()
+	if f == nil || !w.isOnline() {
+		return Frame{}, false
+	}
+	return *f, true
+}
+
+// Update saves new settings for a camera and applies them.
+func (m *Manager) Update(id string, s config.Camera) (Info, error) {
+	w, ok := m.byID(id)
+	if !ok {
+		return Info{}, ErrNotFound
+	}
+	s.Normalize()
+	if s.Title == "" {
+		s.Title = w.settings().Title
+	}
+	if s.Width != 0 || s.Height != 0 {
+		if !w.supportsSize(v4l2.Size{Width: s.Width, Height: s.Height}) {
+			return Info{}, fmt.Errorf("unsupported resolution %dx%d", s.Width, s.Height)
+		}
+	}
+	old := w.settings()
+	if err := m.cfg.Update(func(c *config.Config) {
+		cp := s
+		c.Cameras[w.key] = &cp
+	}); err != nil {
+		return Info{}, err
+	}
+	w.setSettings(s)
+	switch {
+	case old.FPS != s.FPS || old.Width != s.Width || old.Height != s.Height:
+		w.requestRestart()
+		m.log.Info("camera settings changed, restarting capture", "camera", s.Title)
+	case old.AutoBrightness != s.AutoBrightness || old.Brightness != s.Brightness:
+		w.applyControlsLive()
+		m.log.Info("camera brightness changed", "camera", s.Title, "auto", s.AutoBrightness, "brightness", s.Brightness)
+	default:
+		m.log.Info("camera settings saved", "camera", s.Title)
+	}
+	return w.info(), nil
+}

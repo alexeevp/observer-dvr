@@ -1,0 +1,204 @@
+# Observer
+
+Observer is a lightweight motion monitor for USB cameras on Ubuntu Server.
+It captures frames from every connected camera, detects motion, records
+each incident with a 5‑second pre‑roll and sends alerts with a snapshot to
+Telegram and/or Matrix. Everything is managed from a web UI on port **54654**.
+
+- Single static Go binary, no cgo, no ffmpeg, no external services.
+- Cameras are hot‑pluggable: plug or unplug a camera and it appears or
+  disappears within two seconds, no restart needed.
+- Web UI built with Bootstrap 5, embedded in the binary, works on phones.
+- HTTP basic authentication.
+
+## How it works
+
+| Stage | Details |
+|---|---|
+| Capture | Each camera is read directly through V4L2. MJPEG is preferred, so frames arrive already compressed and cost almost no CPU. Cameras that only offer YUYV are encoded to JPEG. The frame rate is 1–5 fps per camera. |
+| Detection | Twice a second a frame is decoded and reduced to a 160×120 grayscale grid. A pixel counts as changed when its brightness differs from the previous grid by more than **Sensitivity**, after removing the global brightness shift (so auto exposure does not trigger alerts). Motion is reported when the number of changed pixels reaches **Motion threshold**. Detection pauses for a few seconds after a camera starts or its brightness changes. |
+| Recording | The last 5 seconds of frames are always kept in memory. When motion starts they are written to disk together with the following frames, until there has been no motion for 5 seconds. Incidents longer than 10 minutes are split. Every frame is a separate JPEG file, so a power loss loses at most one frame. |
+| Alerts | The first frame of an incident is sent to every configured messenger. **Alert cooldown** limits alerts from one camera; incidents are still recorded during the cooldown. Every alert is also written to the log with the custom `ALERT` level, which is how alerts are visible when no messenger is configured. |
+| Retention | The oldest records are deleted when the total size exceeds the limit, when they are older than the configured number of days, or when less than 1 GB of disk space is left. |
+
+### Resource usage
+
+The whole process typically stays within a few percent of one CPU core and
+a few tens of MB of RAM: in demo mode, two cameras (including software JPEG
+encoding of the synthetic frames) used 4.5 % CPU and 22 MB RSS. Real MJPEG
+cameras need no encoding; the main costs are decoding two frames per second
+per camera for detection and the 5‑second pre‑roll buffer (up to ~4 MB per
+camera at 1280×720, 5 fps). Disk usage while recording is
+roughly 80–150 KB per frame at 1280×720: about 0.6 GB per hour of motion at
+2 fps and 1.5 GB per hour at 5 fps. Nothing is written while the scene is
+static.
+
+## Web interface
+
+- **Live** – the latest frame of every camera at 320×240, refreshed every
+  second, with the capture time. Click a picture to open it full size
+  (refreshed at the camera frame rate); click again to return. With a single
+  camera the full‑size view opens right away.
+- **Records** – incidents, newest first, filterable by camera and date. Click
+  a preview to play the incident at its real speed (1×–8×). The red mark on
+  the timeline is the moment of the alert. Space plays and pauses, the arrow
+  keys step frames, Esc closes the player.
+- **Settings** – per camera: title, device path, type, frame rate,
+  AutoBrightness, brightness, resolution, motion threshold and sensitivity.
+  Global: Telegram and Matrix credentials, alert cooldown, storage limits and
+  web access. Secrets are never sent back to the browser; they are shown as
+  `********` and kept unless you type a new value.
+- **Logs** – live log with a minimum level filter (DEBUG, INFO, WARN, ERROR,
+  ALERT).
+
+### Camera settings
+
+| Setting | Meaning |
+|---|---|
+| Frame Rate | 1–5 fps. Used for the live view and recordings. The camera is asked for this rate and extra frames are dropped. |
+| AutoBrightness | On: brightness at the camera default plus automatic exposure and gain. Off: the Brightness slider sets the V4L2 brightness control. Disabled if the camera has no such control. |
+| Resolution | Sizes reported by the camera for the selected format. 1280×720 is chosen by default when available. |
+| Motion threshold | Number of changed pixels out of 19,200 (160×120) that starts an incident. 300 (about 1.5 % of the frame) is a good start; increase it if trees or rain cause alerts. |
+| Sensitivity | Brightness change (0–255) a pixel needs to count as changed. Lower is more sensitive. 20–30 suits most cameras; raise it for noisy cameras at night. |
+
+Settings are stored per camera, keyed by the stable `/dev/v4l/by-id` name,
+so they survive reconnects and changes of `/dev/videoN` numbers. Two
+identical cameras without serial numbers are told apart by their USB port
+(`/dev/v4l/by-path`).
+
+## Notifications
+
+**Telegram**
+
+1. Create a bot with [@BotFather](https://t.me/BotFather) and copy the token.
+2. Send any message to the bot from your account.
+3. Get your numeric user ID, for example from
+   [@userinfobot](https://t.me/userinfobot), and enter it as **User ID**. A
+   group chat ID (negative number) works too once the bot is in the group.
+4. **Proxy** is optional and used for Telegram only:
+   `socks5://user:pass@host:1080` or `http://host:3128`.
+
+**Matrix**
+
+Enter the homeserver URL, the login and password of a bot account and the
+room ID (`!abc:example.org`) or alias (`#alerts:example.org`). Observer logs
+in with the password, joins the room and posts the snapshot followed by a
+text message. Encrypted rooms are not supported; use an unencrypted room.
+
+Use **Send test alert** to check the configuration. Errors appear in a
+notification and in the log.
+
+## Installation
+
+Requirements:
+
+- Local machine (macOS or Linux): Go 1.26+, `curl`, `openssl`, `ssh`, `scp`.
+- Server: Ubuntu Server 20.04+ (x86‑64), SSH access as a user with `sudo`.
+
+Add the server to `~/.ssh/config`, for example:
+
+```
+Host cams
+    HostName 192.168.1.50
+    User alex
+```
+
+Then run:
+
+```bash
+./install.sh cams
+```
+
+The script asks for the web UI user name and password, downloads Bootstrap
+once (verified against the official checksums), runs the tests, builds a
+`linux/amd64` binary and installs it:
+
+| Path | Contents |
+|---|---|
+| `/usr/local/bin/observer` | binary |
+| `/etc/observer/config.json` | configuration (mode 0600) |
+| `/var/lib/observer/records/` | recordings |
+| `/etc/systemd/system/observer.service` | systemd unit, runs as user `observer` in group `video` |
+
+Open `http://<server-ip>:54654/`. If `ufw` is active, allow the port:
+
+```bash
+sudo ufw allow 54654/tcp
+```
+
+For an ARM server, run `GOARCH=arm64 ./install.sh cams`.
+
+## Updating
+
+```bash
+./update.sh cams
+```
+
+The binary is rebuilt and replaced and the service restarted. The
+configuration and records are kept.
+
+## Operations
+
+```bash
+sudo systemctl status observer
+```
+
+```bash
+sudo journalctl -u observer -f
+```
+
+Reset the web password on the server:
+
+```bash
+printf '%s\n' 'new-password' | observer hash-password > /tmp/h && sudo observer set-auth -user admin -hash-file /tmp/h && rm /tmp/h && sudo systemctl restart observer
+```
+
+Remove Observer completely:
+
+```bash
+sudo systemctl disable --now observer && sudo rm -rf /usr/local/bin/observer /etc/observer /var/lib/observer /etc/systemd/system/observer.service && sudo userdel observer
+```
+
+### Command line
+
+```
+observer [-config /etc/observer/config.json] [-listen :54654] [-data /var/lib/observer] [-debug] [-demo]
+observer hash-password          # reads a password from stdin, prints its hash
+observer set-auth -user U -hash-file F [-config path]
+observer version
+```
+
+`-demo` replaces real cameras with two synthetic ones whose scene shows
+motion every 40 seconds. It is handy for trying the UI, notifications and
+recording on any machine, including macOS:
+
+```bash
+go run ./cmd/observer -demo -config /tmp/observer.json -data /tmp/observer -listen 127.0.0.1:54654
+```
+
+## Troubleshooting
+
+| Symptom | What to check |
+|---|---|
+| Camera is not listed | `ls -l /dev/v4l/by-id/` on the server; the log shows "cannot open video device" on permission problems. |
+| "No signal" | The camera stopped sending frames; Observer reconnects every 3 seconds. Several MJPEG cameras on one USB 2.0 controller may exceed its bandwidth: lower the resolution or use different ports. |
+| Too many alerts | Raise Motion threshold or Sensitivity, or the alert cooldown. |
+| No alerts | Look for `ALERT` lines in Logs. If they exist, the messenger settings are wrong; the log shows the reason. |
+
+## Project layout
+
+```
+cmd/observer/        entry point and CLI commands
+internal/v4l2/       minimal V4L2 capture API (ioctl, mmap)
+internal/camera/     hot-plug manager, capture workers, recorder, demo cameras
+internal/motion/     frame-difference motion detector
+internal/records/    on-disk incident storage and retention
+internal/notify/     Telegram and Matrix delivery
+internal/web/        HTTP API and embedded UI (static/)
+internal/config/     configuration file and password hashing
+internal/logx/       slog handler with ALERT level and in-memory buffer
+deploy/              systemd unit and the server-side install script
+scripts/common.sh    build and deploy helpers used by install.sh and update.sh
+```
+
+Run the tests with `go test ./...`.

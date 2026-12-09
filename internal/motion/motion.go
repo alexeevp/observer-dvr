@@ -1,0 +1,117 @@
+// Package motion implements a cheap frame-difference motion detector.
+//
+// Every analysed frame is reduced to a 160x120 grayscale image by box
+// averaging (which also removes most sensor noise). The detector counts the
+// pixels whose brightness changed by more than the sensitivity threshold
+// compared to the previous analysed frame. The global brightness shift
+// between frames is subtracted first, so auto exposure adjustments and
+// clouds do not trigger alerts.
+package motion
+
+import "image"
+
+// Analysis resolution. Motion thresholds are expressed in these pixels.
+const (
+	Width  = 160
+	Height = 120
+	Pixels = Width * Height
+)
+
+// Downscale converts an image to a Width x Height grayscale buffer.
+func Downscale(img image.Image) []uint8 {
+	out := make([]uint8, Pixels)
+	b := img.Bounds()
+	sw, sh := b.Dx(), b.Dy()
+	if sw < Width || sh < Height {
+		for y := 0; y < Height; y++ {
+			for x := 0; x < Width; x++ {
+				out[y*Width+x] = luma(img, b.Min.X+x*sw/Width, b.Min.Y+y*sh/Height)
+			}
+		}
+		return out
+	}
+	var plane []uint8
+	stride := 0
+	switch m := img.(type) {
+	case *image.YCbCr:
+		plane, stride = m.Y, m.YStride
+	case *image.Gray:
+		plane, stride = m.Pix, m.Stride
+	}
+	for oy := 0; oy < Height; oy++ {
+		y0, y1 := oy*sh/Height, (oy+1)*sh/Height
+		for ox := 0; ox < Width; ox++ {
+			x0, x1 := ox*sw/Width, (ox+1)*sw/Width
+			sum, n := 0, 0
+			// Sample every second pixel in both directions; still plenty.
+			for y := y0; y < y1; y += 2 {
+				if plane != nil {
+					row := plane[y*stride:]
+					for x := x0; x < x1; x += 2 {
+						sum += int(row[x])
+						n++
+					}
+				} else {
+					for x := x0; x < x1; x += 2 {
+						sum += int(luma(img, b.Min.X+x, b.Min.Y+y))
+						n++
+					}
+				}
+			}
+			if n > 0 {
+				out[oy*Width+ox] = uint8(sum / n)
+			}
+		}
+	}
+	return out
+}
+
+func luma(img image.Image, x, y int) uint8 {
+	r, g, b, _ := img.At(x, y).RGBA()
+	return uint8((19595*r + 38470*g + 7471*b + 1<<15) >> 24)
+}
+
+// Diff returns the number of pixels that changed by more than threshold.
+func Diff(prev, cur []uint8, threshold int) int {
+	if len(prev) != len(cur) || len(cur) == 0 {
+		return 0
+	}
+	var sp, sc int
+	for i := range cur {
+		sp += int(prev[i])
+		sc += int(cur[i])
+	}
+	shift := (sc - sp) / len(cur)
+	changed := 0
+	for i := range cur {
+		d := int(cur[i]) - int(prev[i]) - shift
+		if d < 0 {
+			d = -d
+		}
+		if d > threshold {
+			changed++
+		}
+	}
+	return changed
+}
+
+// Detector compares each analysed frame to the previous one.
+type Detector struct {
+	prev []uint8
+}
+
+// Reset forgets the previous frame (used after camera start or control changes).
+func (d *Detector) Reset() { d.prev = nil }
+
+// Check returns the number of changed pixels. ok is false for the first frame
+// after a reset, when there is nothing to compare with.
+func (d *Detector) Check(img image.Image, threshold int) (changed int, ok bool) {
+	cur := Downscale(img)
+	if d.prev == nil {
+		d.prev = cur
+		return 0, false
+	}
+	changed = Diff(d.prev, cur, threshold)
+	d.prev = cur
+	return changed, true
+}

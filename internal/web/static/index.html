@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Observer</title>
+<script>
+document.documentElement.dataset.bsTheme = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+</script>
+<link rel="stylesheet" href="/static/bootstrap.min.css">
+<link rel="stylesheet" href="/static/app.css">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='6' fill='%23dc3545'/%3E%3C/svg%3E">
+</head>
+<body>
+<nav class="navbar navbar-expand-md bg-body-tertiary border-bottom sticky-top">
+  <div class="container-fluid">
+    <a class="navbar-brand fw-semibold" href="#live">Observer</a>
+    <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#nav" aria-controls="nav" aria-expanded="false" aria-label="Toggle navigation">
+      <span class="navbar-toggler-icon"></span>
+    </button>
+    <div class="collapse navbar-collapse" id="nav">
+      <ul class="navbar-nav me-auto">
+        <li class="nav-item"><a class="nav-link" data-tab="live" href="#live">Live</a></li>
+        <li class="nav-item"><a class="nav-link" data-tab="records" href="#records">Records</a></li>
+        <li class="nav-item"><a class="nav-link" data-tab="settings" href="#settings">Settings</a></li>
+        <li class="nav-item"><a class="nav-link" data-tab="logs" href="#logs">Logs</a></li>
+      </ul>
+      <span class="navbar-text small" id="status-line"></span>
+    </div>
+  </div>
+</nav>
+
+<main class="container-fluid py-3">
+
+  <section id="tab-live" class="tab d-none">
+    <div id="live-empty" class="text-center text-secondary py-5 d-none">
+      <p class="fs-5 mb-1">No cameras connected</p>
+      <p class="small">Plug in a USB camera. It appears here within a few seconds.</p>
+    </div>
+    <div id="live-grid" class="cam-grid"></div>
+    <div id="live-full" class="full d-none" title="Click to return">
+      <img alt="">
+      <div class="nosignal d-none">No signal</div>
+      <span class="ov ov-tl name"></span>
+      <span class="ov ov-bl ts"></span>
+    </div>
+  </section>
+
+  <section id="tab-records" class="tab d-none">
+    <div id="rec-list">
+      <div class="row g-2 mb-3 align-items-end">
+        <div class="col-6 col-md-3 col-lg-2">
+          <label class="form-label small mb-1" for="rec-camera">Camera</label>
+          <select id="rec-camera" class="form-select form-select-sm"><option value="">All cameras</option></select>
+        </div>
+        <div class="col-6 col-md-3 col-lg-2">
+          <label class="form-label small mb-1" for="rec-date">Date</label>
+          <input id="rec-date" type="date" class="form-control form-control-sm">
+        </div>
+        <div class="col-auto">
+          <button id="rec-reset" class="btn btn-sm btn-outline-secondary">Show all</button>
+        </div>
+        <div class="col text-end small text-secondary" id="rec-usage"></div>
+      </div>
+      <div id="rec-empty" class="text-center text-secondary py-5 d-none">No records yet. Records appear when a camera detects motion.</div>
+      <div id="rec-grid" class="cam-grid"></div>
+      <div class="text-center mt-3"><button id="rec-more" class="btn btn-outline-secondary btn-sm d-none">Load more</button></div>
+    </div>
+
+    <div id="rec-player" class="d-none">
+      <div class="full player-frame" title="Click to play or pause">
+        <img alt="">
+        <span class="ov ov-tl name"></span>
+        <span class="ov ov-tr alert-badge d-none">ALERT</span>
+        <span class="ov ov-bl ts"></span>
+      </div>
+      <div class="d-flex flex-wrap align-items-center gap-2 mt-2">
+        <button class="btn btn-sm btn-outline-secondary" id="pl-prev" title="Previous frame (Left arrow)">&#9664;&#9664;</button>
+        <button class="btn btn-sm btn-primary" id="pl-play" title="Play or pause (Space)">Pause</button>
+        <button class="btn btn-sm btn-outline-secondary" id="pl-next" title="Next frame (Right arrow)">&#9654;&#9654;</button>
+        <div class="flex-grow-1 position-relative slider-wrap">
+          <input type="range" class="form-range" id="pl-seek" min="0" max="0" step="1" value="0">
+          <div class="marker d-none" id="pl-marker"></div>
+        </div>
+        <span class="small font-monospace" id="pl-pos">0 / 0</span>
+        <select class="form-select form-select-sm w-auto" id="pl-speed">
+          <option value="1">1&times;</option><option value="2">2&times;</option><option value="4">4&times;</option><option value="8">8&times;</option>
+        </select>
+        <button class="btn btn-sm btn-outline-danger" id="pl-delete">Delete</button>
+        <button class="btn btn-sm btn-outline-secondary" id="pl-close" title="Back to the list (Esc)">Close</button>
+      </div>
+    </div>
+  </section>
+
+  <section id="tab-settings" class="tab d-none">
+    <h5 class="mb-3">Cameras</h5>
+    <div id="set-cameras"></div>
+    <p id="set-nocams" class="text-secondary d-none">No cameras connected.</p>
+
+    <h5 class="mt-4 mb-3">Notifications</h5>
+    <div class="card mb-3"><div class="card-body">
+      <div class="row g-3">
+        <div class="col-lg-6">
+          <h6>Telegram</h6>
+          <div class="mb-2"><label class="form-label small mb-1" for="tg-token">Bot token</label><input id="tg-token" type="password" class="form-control" autocomplete="off" placeholder="123456:ABC-DEF..."></div>
+          <div class="mb-2"><label class="form-label small mb-1" for="tg-chat">User ID</label><input id="tg-chat" class="form-control" placeholder="123456789"></div>
+          <div class="mb-2"><label class="form-label small mb-1" for="tg-proxy">Proxy (Telegram only)</label><input id="tg-proxy" class="form-control" placeholder="socks5://user:pass@host:1080"></div>
+        </div>
+        <div class="col-lg-6">
+          <h6>Matrix</h6>
+          <div class="mb-2"><label class="form-label small mb-1" for="mx-host">Homeserver</label><input id="mx-host" class="form-control" placeholder="https://matrix.example.org"></div>
+          <div class="row g-2 mb-2">
+            <div class="col-sm-6"><label class="form-label small mb-1" for="mx-user">Login</label><input id="mx-user" class="form-control" autocomplete="off" placeholder="observer-bot"></div>
+            <div class="col-sm-6"><label class="form-label small mb-1" for="mx-pass">Password</label><input id="mx-pass" type="password" class="form-control" autocomplete="new-password"></div>
+          </div>
+          <div class="mb-2"><label class="form-label small mb-1" for="mx-room">Room ID</label><input id="mx-room" class="form-control" placeholder="!abcdef:example.org"></div>
+        </div>
+        <div class="col-sm-6 col-lg-3">
+          <label class="form-label small mb-1" for="alert-cooldown">Alert cooldown, seconds</label>
+          <input id="alert-cooldown" type="number" min="0" class="form-control">
+          <div class="form-text">Minimum time between alerts from one camera.</div>
+        </div>
+      </div>
+      <p class="small text-secondary mt-3 mb-2">Alerts go to every configured messenger and are always written to the log with the ALERT level.</p>
+      <button class="btn btn-primary save-settings">Save</button>
+      <button class="btn btn-outline-secondary" id="test-alert">Send test alert</button>
+    </div></div>
+
+    <h5 class="mt-4 mb-3">Storage</h5>
+    <div class="card mb-3"><div class="card-body">
+      <div class="row g-3">
+        <div class="col-sm-6 col-lg-3"><label class="form-label small mb-1" for="st-max">Records size limit, GB</label><input id="st-max" type="number" min="1" step="1" class="form-control"></div>
+        <div class="col-sm-6 col-lg-3"><label class="form-label small mb-1" for="st-days">Keep records, days</label><input id="st-days" type="number" min="0" class="form-control"><div class="form-text">0 keeps records until the size limit is reached.</div></div>
+      </div>
+      <p class="small text-secondary mt-3 mb-2" id="st-usage"></p>
+      <button class="btn btn-primary save-settings">Save</button>
+    </div></div>
+
+    <h5 class="mt-4 mb-3">Web access</h5>
+    <div class="card mb-3"><div class="card-body">
+      <div class="row g-3">
+        <div class="col-sm-4"><label class="form-label small mb-1" for="au-user">User name</label><input id="au-user" class="form-control" autocomplete="username"></div>
+        <div class="col-sm-4"><label class="form-label small mb-1" for="au-pass">New password</label><input id="au-pass" type="password" class="form-control" autocomplete="new-password" placeholder="Leave empty to keep"></div>
+        <div class="col-sm-4"><label class="form-label small mb-1" for="au-pass2">Repeat password</label><input id="au-pass2" type="password" class="form-control" autocomplete="new-password"></div>
+      </div>
+      <p class="small text-secondary mt-3 mb-2">An empty user name turns authentication off.</p>
+      <button class="btn btn-primary save-settings">Save</button>
+    </div></div>
+  </section>
+
+  <section id="tab-logs" class="tab d-none">
+    <div class="d-flex flex-wrap gap-3 align-items-center mb-2">
+      <div class="d-flex align-items-center gap-2">
+        <label class="small" for="log-level">Level</label>
+        <select id="log-level" class="form-select form-select-sm w-auto">
+          <option>DEBUG</option><option selected>INFO</option><option>WARN</option><option>ERROR</option><option>ALERT</option>
+        </select>
+      </div>
+      <div class="form-check form-switch mb-0">
+        <input class="form-check-input" type="checkbox" id="log-auto" checked>
+        <label class="form-check-label small" for="log-auto">Auto refresh</label>
+      </div>
+      <button class="btn btn-sm btn-outline-secondary" id="log-clear">Clear view</button>
+    </div>
+    <div id="log-box" class="border rounded p-2 bg-body-tertiary"></div>
+  </section>
+</main>
+
+<div class="toast-container position-fixed bottom-0 end-0 p-3">
+  <div id="toast" class="toast align-items-center border-0" role="status" aria-live="polite" aria-atomic="true">
+    <div class="d-flex"><div class="toast-body"></div><button type="button" class="btn-close btn-close-white me-2 m-auto" data-bs-dismiss="toast" aria-label="Close"></button></div>
+  </div>
+</div>
+
+<script src="/static/bootstrap.bundle.min.js"></script>
+<script src="/static/app.js"></script>
+</body>
+</html>

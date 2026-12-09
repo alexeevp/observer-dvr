@@ -1,0 +1,90 @@
+.cam-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, 320px);
+  gap: 12px;
+}
+@media (max-width: 700px) {
+  .cam-grid { grid-template-columns: 1fr; }
+}
+.tile {
+  position: relative;
+  aspect-ratio: 4 / 3;
+  background: #000;
+  border-radius: .5rem;
+  overflow: hidden;
+  cursor: zoom-in;
+}
+.tile img, .full img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+.full {
+  position: relative;
+  background: #000;
+  height: calc(100vh - 56px - 2rem);
+  border-radius: .5rem;
+  overflow: hidden;
+  cursor: zoom-out;
+}
+.player-frame {
+  height: calc(100vh - 56px - 5.5rem);
+  cursor: pointer;
+}
+.ov {
+  position: absolute;
+  font-size: .75rem;
+  line-height: 1.4;
+  background: rgba(0, 0, 0, .6);
+  color: #fff;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-family: var(--bs-font-monospace);
+  max-width: calc(100% - 12px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ov-tl { top: 6px; left: 6px; font-family: var(--bs-body-font-family); }
+.ov-tr { top: 6px; right: 6px; }
+.ov-bl { bottom: 6px; left: 6px; }
+.ov-br { bottom: 6px; right: 6px; }
+.ov.rec { background: var(--bs-danger); }
+.alert-badge { background: var(--bs-danger); font-weight: 600; }
+.nosignal {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #999;
+  font-size: .9rem;
+}
+.slider-wrap { min-width: 160px; }
+.slider-wrap .form-range { display: block; }
+.marker {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  width: 3px;
+  margin-left: -1px;
+  background: var(--bs-danger);
+  border-radius: 2px;
+  pointer-events: none;
+}
+#log-box {
+  font-family: var(--bs-font-monospace);
+  font-size: .8rem;
+  height: calc(100vh - 56px - 6rem);
+  min-height: 240px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.lv { display: inline-block; width: 3.6em; }
+.lv-DEBUG { color: var(--bs-secondary-color); }
+.lv-WARN { color: var(--bs-warning-text-emphasis); }
+.lv-ERROR { color: var(--bs-danger-text-emphasis); font-weight: 600; }
+.lv-ALERT { color: #fff; background: var(--bs-danger); border-radius: 3px; text-align: center; font-weight: 600; }
+.lt { color: var(--bs-secondary-color); }

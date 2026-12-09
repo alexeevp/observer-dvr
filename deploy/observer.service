@@ -1,0 +1,30 @@
+[Unit]
+Description=Observer - USB camera motion monitor
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=observer
+Group=observer
+SupplementaryGroups=video
+ExecStart=/usr/local/bin/observer -config /etc/observer/config.json
+Restart=always
+RestartSec=3
+Nice=5
+MemoryMax=512M
+
+# Hardening. /dev stays visible so cameras can be hot-plugged.
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/etc/observer /var/lib/observer
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+
+[Install]
+WantedBy=multi-user.target

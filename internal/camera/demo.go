@@ -7,7 +7,7 @@ import (
 	"image/jpeg"
 	"time"
 
-	"observer/internal/v4l2"
+	"github.com/alexeevp/observer-dvr/internal/v4l2"
 )
 
 var demoSizes = []v4l2.Size{{Width: 640, Height: 480}, {Width: 320, Height: 240}}

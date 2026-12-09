@@ -6,9 +6,9 @@ import (
 	"image/jpeg"
 	"time"
 
-	"observer/internal/jpegx"
-	"observer/internal/notify"
-	"observer/internal/records"
+	"github.com/alexeevp/observer-dvr/internal/jpegx"
+	"github.com/alexeevp/observer-dvr/internal/notify"
+	"github.com/alexeevp/observer-dvr/internal/records"
 )
 
 const (

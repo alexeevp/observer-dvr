@@ -3,7 +3,7 @@ package config
 import (
 	"testing"
 
-	"observer/internal/motion"
+	"github.com/alexeevp/observer-dvr/internal/motion"
 )
 
 func TestNormalizeMotion(t *testing.T) {

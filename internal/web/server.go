@@ -17,11 +17,11 @@ import (
 	"sync"
 	"time"
 
-	"observer/internal/camera"
-	"observer/internal/config"
-	"observer/internal/logx"
-	"observer/internal/notify"
-	"observer/internal/records"
+	"github.com/alexeevp/observer-dvr/internal/camera"
+	"github.com/alexeevp/observer-dvr/internal/config"
+	"github.com/alexeevp/observer-dvr/internal/logx"
+	"github.com/alexeevp/observer-dvr/internal/notify"
+	"github.com/alexeevp/observer-dvr/internal/records"
 )
 
 //go:embed static

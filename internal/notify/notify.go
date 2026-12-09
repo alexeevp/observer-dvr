@@ -17,8 +17,8 @@ import (
 	"sync"
 	"time"
 
-	"observer/internal/config"
-	"observer/internal/logx"
+	"github.com/alexeevp/observer-dvr/internal/config"
+	"github.com/alexeevp/observer-dvr/internal/logx"
 )
 
 // Alert is a single notification.

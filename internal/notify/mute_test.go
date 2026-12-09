@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"observer/internal/config"
+	"github.com/alexeevp/observer-dvr/internal/config"
 )
 
 func TestTelegramSameChat(t *testing.T) {

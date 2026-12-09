@@ -1,4 +1,4 @@
-module observer
+module github.com/alexeevp/observer-dvr
 
 go 1.26.0
 

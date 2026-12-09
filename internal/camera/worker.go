@@ -13,10 +13,10 @@ import (
 	"sync/atomic"
 	"time"
 
-	"observer/internal/config"
-	"observer/internal/jpegx"
-	"observer/internal/motion"
-	"observer/internal/v4l2"
+	"github.com/alexeevp/observer-dvr/internal/config"
+	"github.com/alexeevp/observer-dvr/internal/jpegx"
+	"github.com/alexeevp/observer-dvr/internal/motion"
+	"github.com/alexeevp/observer-dvr/internal/v4l2"
 )
 
 const (

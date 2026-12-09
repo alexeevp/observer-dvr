@@ -7,7 +7,7 @@ import (
 	"math/rand"
 	"testing"
 
-	"observer/internal/jpegx"
+	"github.com/alexeevp/observer-dvr/internal/jpegx"
 )
 
 func encodeScene(t *testing.T, w, h, boxX int) []byte {

@@ -20,7 +20,7 @@ import (
 	"syscall"
 	"time"
 
-	"observer/internal/motion"
+	"github.com/alexeevp/observer-dvr/internal/motion"
 )
 
 // Limits shared with the web UI.

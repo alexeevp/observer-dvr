@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"observer/internal/config"
+	"github.com/alexeevp/observer-dvr/internal/config"
 )
 
 // MuteFunc turns motion alerts of a camera off for d. It returns the camera

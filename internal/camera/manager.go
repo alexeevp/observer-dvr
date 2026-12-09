@@ -16,10 +16,10 @@ import (
 	"sync"
 	"time"
 
-	"observer/internal/config"
-	"observer/internal/notify"
-	"observer/internal/records"
-	"observer/internal/v4l2"
+	"github.com/alexeevp/observer-dvr/internal/config"
+	"github.com/alexeevp/observer-dvr/internal/notify"
+	"github.com/alexeevp/observer-dvr/internal/records"
+	"github.com/alexeevp/observer-dvr/internal/v4l2"
 )
 
 const (

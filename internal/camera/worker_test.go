@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"observer/internal/config"
+	"github.com/alexeevp/observer-dvr/internal/config"
 )
 
 // A camera streaming at 30 fps with the frame rate set to 2 must deliver

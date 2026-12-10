@@ -354,10 +354,21 @@ const Records = {
     for (const c of cams) this.knownCams.set(c.id, c.title);
     for (const r of list) if (!this.knownCams.has(r.cameraId)) this.knownCams.set(r.cameraId, r.camera);
     this.fillCameraSelect();
-    $('#rec-usage').textContent = `${status.records} record${status.records === 1 ? '' : 's'}, ` +
-      `${fmtBytes(status.recordsBytes)} · ${fmtBytes(status.diskFree)} free`;
+    this.showUsage(status);
     this.renderGrid();
     $('#rec-more').classList.toggle('d-none', list.length < this.limit);
+  },
+  showUsage(st) {
+    // Under 10% of the limit left: flag it, the oldest records go soon.
+    const low = st.recordsAvailable < st.recordsLimit * 0.1;
+    const avail = document.createElement('span');
+    avail.textContent = `${fmtBytes(st.recordsAvailable)} available`;
+    if (low) {
+      avail.className = 'badge text-bg-danger';
+      avail.title = 'Less than 10% of the storage limit is left; the oldest records will be removed first';
+    }
+    $('#rec-usage').replaceChildren(
+      `${st.records} record${st.records === 1 ? '' : 's'}, ${fmtBytes(st.recordsBytes)} · `, avail);
   },
   fillCameraSelect() {
     const sel = $('#rec-camera');
@@ -399,8 +410,7 @@ const Records = {
     $('#rec-empty').classList.toggle('d-none', this.items.length > 0);
     try {
       const st = await api('GET', '/api/status');
-      $('#rec-usage').textContent = `${st.records} record${st.records === 1 ? '' : 's'}, ` +
-        `${fmtBytes(st.recordsBytes)} · ${fmtBytes(st.diskFree)} free`;
+      this.showUsage(st);
     } catch { /* usage line refreshes with the next list load */ }
   },
   async open(id) {

@@ -167,6 +167,13 @@ func readJSON(r *http.Request, v any) error {
 func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 	count, used := s.Recs.Usage()
 	free, total := s.Recs.FreeBytes()
+	// Space the archive may still grow by: the configured limit minus what
+	// records already take, but never more than the disk actually has.
+	limit := int64(s.Cfg.Get().Storage.MaxGB * (1 << 30))
+	avail := max(limit-used, 0)
+	if free >= 0 {
+		avail = min(avail, free)
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"version":          s.Version,
 		"auth":             s.Cfg.Get().Auth.User != "",
@@ -174,6 +181,8 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 		"records":          count,
 		"recordsBytes":     used,
 		"diskFree":         free,
+		"recordsAvailable": avail,
+		"recordsLimit":     limit,
 		"diskTotal":        total,
 		"minFPS":           config.MinFPS,
 		"maxFPS":           config.MaxFPS,

@@ -1,0 +1,46 @@
+# Release builds: push a tag such as v0.1.0 and the release workflow runs
+# `goreleaser release`. Check locally with `goreleaser release --snapshot --clean`.
+version: 2
+
+project_name: observer
+
+before:
+  hooks:
+    - go test ./...
+
+builds:
+  - id: observer
+    main: ./cmd/observer
+    binary: observer
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - linux
+    # Only 64-bit targets: the V4L2 structs in internal/v4l2 use the 64-bit
+    # kernel layout.
+    goarch:
+      - amd64
+      - arm64
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w -X main.version={{ .Version }}
+
+archives:
+  - formats: [tar.gz]
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    files:
+      - LICENSE
+      - README.md
+      - deploy/observer.service
+
+checksum:
+  name_template: checksums.txt
+
+changelog:
+  sort: asc
+  filters:
+    exclude:
+      - "^docs:"
+      - "^test:"
+      - "^ci:"

@@ -82,7 +82,7 @@ func setSession(w http.ResponseWriter, r *http.Request, a config.Auth) {
 		Expires:  exp,
 		MaxAge:   int(sessionTTL.Seconds()),
 		HttpOnly: true,
-		Secure:   r.TLS != nil,
+		Secure:   secureRequest(r),
 		SameSite: http.SameSiteLaxMode,
 	})
 }
@@ -90,8 +90,36 @@ func setSession(w http.ResponseWriter, r *http.Request, a config.Auth) {
 func clearSession(w http.ResponseWriter, r *http.Request) {
 	http.SetCookie(w, &http.Cookie{
 		Name: sessionCookie, Value: "", Path: "/", MaxAge: -1,
-		HttpOnly: true, Secure: r.TLS != nil, SameSite: http.SameSiteLaxMode,
+		HttpOnly: true, Secure: secureRequest(r), SameSite: http.SameSiteLaxMode,
 	})
+}
+
+// secureRequest reports whether the browser reached Observer over HTTPS:
+// directly, or through a reverse proxy that terminates TLS and says so in
+// X-Forwarded-Proto or Forwarded (RFC 7239). The headers are trusted from any
+// client: a forged one can only mark the cookie Secure, after which the
+// browser does not send it over plain HTTP, so it harms no one but the
+// sender.
+func secureRequest(r *http.Request) bool {
+	if r.TLS != nil {
+		return true
+	}
+	// Proxies append to the header, so the first value is the one the
+	// outermost proxy, facing the browser, saw.
+	if v := r.Header.Get("X-Forwarded-Proto"); v != "" {
+		first, _, _ := strings.Cut(v, ",")
+		return strings.EqualFold(strings.TrimSpace(first), "https")
+	}
+	if v := r.Header.Get("Forwarded"); v != "" {
+		first, _, _ := strings.Cut(v, ",")
+		for _, pair := range strings.Split(first, ";") {
+			k, val, ok := strings.Cut(strings.TrimSpace(pair), "=")
+			if ok && strings.EqualFold(k, "proto") {
+				return strings.EqualFold(strings.Trim(val, `"`), "https")
+			}
+		}
+	}
+	return false
 }
 
 // sameOrigin rejects state-changing requests sent by pages of other origins.

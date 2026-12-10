@@ -329,6 +329,20 @@ To reach the cameras from outside, use one of these:
 - **A reverse proxy with TLS** (Caddy, nginx) in front of Observer, with
   Observer listening on `127.0.0.1:54654` (set `listen` in the config or
   pass `-listen`). Add rate limiting in the proxy if the port is public.
+  The proxy must pass the original `Host` header (otherwise saving settings
+  fails the same‑origin check) and `X-Forwarded-Proto`, so the session cookie
+  is marked `Secure`. Caddy does both by default; for nginx:
+
+  ```nginx
+  location / {
+      proxy_pass http://127.0.0.1:54654;
+      proxy_set_header Host $host;
+      proxy_set_header X-Forwarded-Proto $scheme;
+  }
+  ```
+
+  Observer does not trust forwarding headers for the client address, so the
+  log and the login alerts show the proxy's address.
 - **An SSH tunnel** for occasional access:
   `ssh -N -L 54654:127.0.0.1:54654 cams`, then open `http://localhost:54654/`.
 

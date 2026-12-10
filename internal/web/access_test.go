@@ -1,6 +1,7 @@
 package web
 
 import (
+	"crypto/tls"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -205,5 +206,64 @@ func TestSessionKeyPersists(t *testing.T) {
 	k := c1.Get().Auth.SessionKey
 	if len(k) != 64 || c2.Get().Auth.SessionKey != k {
 		t.Fatalf("session key %q not kept across loads (%q)", k, c2.Get().Auth.SessionKey)
+	}
+}
+
+func TestSecureRequest(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		header map[string]string
+		tls    bool
+		want   bool
+	}{
+		{name: "plain HTTP", want: false},
+		{name: "direct TLS", tls: true, want: true},
+		{name: "proxy https", header: map[string]string{"X-Forwarded-Proto": "https"}, want: true},
+		{name: "proxy HTTPS upper case", header: map[string]string{"X-Forwarded-Proto": "HTTPS"}, want: true},
+		{name: "proxy http", header: map[string]string{"X-Forwarded-Proto": "http"}, want: false},
+		{name: "proxy chain uses the first value", header: map[string]string{"X-Forwarded-Proto": "https, http"}, want: true},
+		{name: "proxy chain inner https", header: map[string]string{"X-Forwarded-Proto": "http, https"}, want: false},
+		{name: "Forwarded https", header: map[string]string{"Forwarded": `for=192.0.2.1;proto=https;host=cams.example`}, want: true},
+		{name: "Forwarded quoted", header: map[string]string{"Forwarded": `for="[2001:db8::1]";Proto="https"`}, want: true},
+		{name: "Forwarded http", header: map[string]string{"Forwarded": "proto=http, proto=https"}, want: false},
+		{name: "Forwarded without proto", header: map[string]string{"Forwarded": "for=192.0.2.1"}, want: false},
+		{name: "X-Forwarded-Proto wins", header: map[string]string{"X-Forwarded-Proto": "http", "Forwarded": "proto=https"}, want: false},
+	} {
+		r := httptest.NewRequest("GET", "/", nil)
+		for k, v := range tc.header {
+			r.Header.Set(k, v)
+		}
+		if tc.tls {
+			r.TLS = &tls.ConnectionState{}
+		}
+		if got := secureRequest(r); got != tc.want {
+			t.Errorf("%s: secureRequest = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+// Behind a TLS-terminating proxy the session cookie must be Secure, and
+// logging out must clear it with the same attributes.
+func TestSessionCookieSecureBehindProxy(t *testing.T) {
+	a := config.Auth{User: "admin", PasswordHash: "h", SessionKey: "00"}
+	for _, proto := range []string{"", "https"} {
+		r := httptest.NewRequest("POST", "/api/login", nil)
+		if proto != "" {
+			r.Header.Set("X-Forwarded-Proto", proto)
+		}
+		for name, set := range map[string]func(http.ResponseWriter){
+			"login":  func(w http.ResponseWriter) { setSession(w, r, a) },
+			"logout": func(w http.ResponseWriter) { clearSession(w, r) },
+		} {
+			w := httptest.NewRecorder()
+			set(w)
+			c := w.Result().Cookies()
+			if len(c) != 1 {
+				t.Fatalf("%s: %d cookies", name, len(c))
+			}
+			if want := proto == "https"; c[0].Secure != want {
+				t.Errorf("%s with X-Forwarded-Proto %q: Secure = %v, want %v", name, proto, c[0].Secure, want)
+			}
+		}
 	}
 }

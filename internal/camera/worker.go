@@ -23,7 +23,12 @@ const (
 	warmup        = 4 * time.Second // ignore motion after (re)start while exposure settles
 	controlSettle = 3 * time.Second // ignore motion after brightness changes
 	maxMisses     = 5               // seconds without frames before reconnecting
-	retryDelay    = 3 * time.Second
+
+	// Reconnect delays double from retryMin up to retryMax. A session that
+	// lasted stableSession starts the sequence over.
+	retryMin      = time.Second
+	retryMax      = 5 * time.Minute
+	stableSession = 30 * time.Second
 )
 
 var errRestart = errors.New("restart requested")
@@ -153,8 +158,27 @@ func (w *worker) info() Info {
 }
 
 // run captures until ctx is cancelled; w.cancel must be set by the caller.
+// A failed session is retried after a delay that doubles up to retryMax; a
+// restart request (settings saved, camera turned on) retries at once. Only
+// a new error is logged as a warning, so a camera that stays away does not
+// flood the log.
 func (w *worker) run(ctx context.Context) {
+	delay := retryMin
+	logged := "" // error already logged in the current run of failures
+	capped := false
+	reset := func() { delay, logged, capped = retryMin, "", false }
 	for {
+		if !w.settings().Enabled {
+			w.setOff()
+			select {
+			case <-ctx.Done():
+				return
+			case <-w.restart:
+			}
+			reset()
+			continue
+		}
+		start := time.Now()
 		var err error
 		switch {
 		case w.network:
@@ -175,16 +199,44 @@ func (w *worker) run(ctx context.Context) {
 			return
 		}
 		if errors.Is(err, errRestart) {
+			reset()
 			continue
 		}
-		w.lg().Warn("capture stopped, retrying", "err", err)
+		if time.Since(start) >= stableSession {
+			reset()
+		}
+		msg := "session ended"
+		if err != nil {
+			msg = err.Error()
+		}
+		switch {
+		case msg != logged:
+			w.lg().Warn("capture stopped, retrying", "err", msg, "in", delay)
+			logged = msg
+		case delay == retryMax && !capped:
+			w.lg().Info("camera still unavailable, retrying every "+retryMax.String(), "err", msg)
+			capped = true
+		default:
+			w.lg().Debug("capture stopped, retrying", "err", msg, "in", delay)
+		}
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(retryDelay):
+		case <-time.After(delay):
+			delay = min(delay*2, retryMax)
 		case <-w.restart:
+			reset()
 		}
 	}
+}
+
+// setOff marks a camera turned off in its settings: not capturing, no error.
+func (w *worker) setOff() {
+	w.mu.Lock()
+	w.online = false
+	w.lastErr = ""
+	w.mu.Unlock()
+	w.latest.Store(nil)
 }
 
 var preferredSizes = []v4l2.Size{{Width: 1280, Height: 720}, {Width: 640, Height: 480}}

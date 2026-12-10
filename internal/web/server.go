@@ -255,14 +255,15 @@ func (s *Server) removeCamera(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) setMonitoring(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Detect *bool `json:"detect"`
-		Notify *bool `json:"notify"`
+		Enabled *bool `json:"enabled"`
+		Detect  *bool `json:"detect"`
+		Notify  *bool `json:"notify"`
 	}
 	if err := readJSON(r, &body); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	info, err := s.Cams.SetMonitoring(r.PathValue("id"), body.Detect, body.Notify)
+	info, err := s.Cams.SetMonitoring(r.PathValue("id"), body.Enabled, body.Detect, body.Notify)
 	switch {
 	case errors.Is(err, camera.ErrNotFound):
 		writeErr(w, http.StatusNotFound, err)

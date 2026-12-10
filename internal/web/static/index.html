@@ -225,6 +225,9 @@ document.documentElement.dataset.bsTheme = matchMedia('(prefers-color-scheme: da
 <template id="tpl-camera">
   <div class="card mb-3">
     <div class="card-header d-flex align-items-center gap-2">
+      <div class="form-check form-switch m-0 cam-switch" title="Camera on or off">
+        <input class="form-check-input enabled" type="checkbox" role="switch" aria-label="Camera on">
+      </div>
       <input class="form-control fw-semibold title" maxlength="64" aria-label="Camera title" style="max-width: 28rem">
       <span class="badge online"></span>
       <span class="badge text-bg-warning paused d-none">Detection off</span>

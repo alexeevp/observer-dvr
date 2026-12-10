@@ -366,6 +366,7 @@ func (m *Manager) Update(id string, s config.Camera) (Info, error) {
 		}
 	}
 	s.MutedUntil = old.MutedUntil // owned by MuteFor and SetMonitoring
+	s.Enabled = old.Enabled       // owned by SetMonitoring
 	if err := m.cfg.Update(func(c *config.Config) {
 		cp := s
 		c.Cameras[w.key] = &cp
@@ -451,17 +452,21 @@ func (m *Manager) scanNow() {
 	}
 }
 
-// SetMonitoring turns motion detection and motion alerts of a camera on or
-// off; nil leaves a value unchanged. With detection off the camera keeps
+// SetMonitoring turns a camera, its motion detection and its motion alerts
+// on or off; nil leaves a value unchanged. A camera turned off is not opened
+// or polled until it is turned on again. With detection off the camera keeps
 // streaming for the live view, but frames are not analysed, recorded or
 // alerted on. The alerts setting is kept while detection is off.
-func (m *Manager) SetMonitoring(id string, detect, notify *bool) (Info, error) {
+func (m *Manager) SetMonitoring(id string, enabled, detect, notify *bool) (Info, error) {
 	w, ok := m.byID(id)
 	if !ok {
 		return Info{}, ErrNotFound
 	}
 	old := w.settings()
 	s := old
+	if enabled != nil {
+		s.Enabled = *enabled
+	}
 	if detect != nil {
 		s.Paused = !*detect
 	}
@@ -469,7 +474,7 @@ func (m *Manager) SetMonitoring(id string, detect, notify *bool) (Info, error) {
 		// An explicit choice in the UI also ends a temporary mute.
 		s.Muted, s.MutedUntil = !*notify, 0
 	}
-	if s.Paused == old.Paused && s.Muted == old.Muted && s.MutedUntil == old.MutedUntil {
+	if s.Enabled == old.Enabled && s.Paused == old.Paused && s.Muted == old.Muted && s.MutedUntil == old.MutedUntil {
 		return w.info(), nil
 	}
 	if err := m.cfg.Update(func(c *config.Config) {
@@ -479,6 +484,9 @@ func (m *Manager) SetMonitoring(id string, detect, notify *bool) (Info, error) {
 		return Info{}, err
 	}
 	w.setSettings(s)
+	if s.Enabled != old.Enabled {
+		w.requestRestart()
+	}
 	m.logMonitoring(old, s)
 	return w.info(), nil
 }
@@ -506,6 +514,13 @@ func (m *Manager) MuteFor(id string, d time.Duration) (string, time.Time, error)
 }
 
 func (m *Manager) logMonitoring(old, s config.Camera) {
+	if old.Enabled != s.Enabled {
+		if s.Enabled {
+			m.log.Info("camera turned on", "camera", s.Title)
+		} else {
+			m.log.Info("camera turned off", "camera", s.Title)
+		}
+	}
 	if old.Paused != s.Paused {
 		if s.Paused {
 			m.log.Info("motion detection turned off", "camera", s.Title)

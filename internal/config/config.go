@@ -42,6 +42,8 @@ const SecretMask = "********"
 
 // Camera holds per-camera settings, keyed by the stable device key.
 type Camera struct {
+	// Capture on. A camera that is off is not opened or polled at all.
+	Enabled        bool   `json:"enabled"`
 	Title          string `json:"title"`
 	FPS            int    `json:"fps"`
 	AutoBrightness bool   `json:"autoBrightness"`
@@ -145,6 +147,7 @@ func Default() Config {
 // DefaultCamera returns settings for a newly seen camera.
 func DefaultCamera(title string) Camera {
 	return Camera{
+		Enabled:        true,
 		Title:          title,
 		FPS:            DefaultFPS,
 		AutoBrightness: true,

@@ -206,6 +206,7 @@ const Live = {
         grid.appendChild(el);
       }
       $('.name', el).textContent = c.title;
+      $('.mon', el).classList.toggle('d-none', !c.settings.enabled);
       if (!$('.mon', el).dataset.busy) this.paintToggle(el, c.settings);
       $('.rec', el).classList.toggle('d-none', !c.recording || !c.online);
       if (!c.online) this.setNoSignal(el, c);
@@ -223,6 +224,7 @@ const Live = {
         this.due['full'] = 0;
       }
       $('.name', fullEl).textContent = c.title;
+      $('.mon', fullEl).classList.toggle('d-none', !c.settings.enabled);
       if (!$('.mon', fullEl).dataset.busy) this.paintToggle(fullEl, c.settings);
       $('.rec', fullEl).classList.toggle('d-none', !c.recording || !c.online);
       if (!c.online) this.setNoSignal(fullEl, c);
@@ -235,9 +237,15 @@ const Live = {
   setNoSignal(el, cam) {
     const ns = $('.nosignal', el);
     const head = document.createElement('div');
-    head.textContent = cam.network ? 'No stream' : 'No signal';
+    const off = !cam.settings.enabled;
+    head.textContent = off ? 'Camera off' : cam.network ? 'No stream' : 'No signal';
     ns.replaceChildren(head);
-    if (cam.error) {
+    if (off) {
+      const why = document.createElement('div');
+      why.className = 'why';
+      why.textContent = 'Turn it on in Settings';
+      ns.append(why);
+    } else if (cam.error) {
       const why = document.createElement('div');
       why.className = 'why';
       why.textContent = cam.error;
@@ -554,11 +562,9 @@ const Settings = {
     const set = (sel, v) => { $(sel, card).textContent = v; };
     card.dataset.id = c.id;
     $('.title', card).value = s.title;
-    const online = $('.online', card);
-    online.textContent = c.online ? 'Online' : 'Offline';
-    online.classList.add(c.online ? 'text-bg-success' : 'text-bg-secondary');
-    $('.paused', card).classList.toggle('d-none', !s.paused);
-    paintMuted(card, s);
+    this.paintHeader(card, c);
+    const enabled = $('.enabled', card);
+    enabled.addEventListener('change', () => this.setEnabled(card, enabled));
     set('.dev', c.node ? `${c.device} → ${c.node}` : c.device);
     set('.type', c.format ? `${c.type} · ${c.format} ${cur}` : c.type);
     if (c.error) {
@@ -631,6 +637,33 @@ const Settings = {
     $('.save-cam', card).addEventListener('click', () => this.saveCamera(card));
     this.initZones(card, c);
     return card;
+  },
+  // Header of a camera card: on/off switch and badges. A camera that is off
+  // is collapsed to its header.
+  paintHeader(card, c) {
+    const s = c.settings, on = !!s.enabled;
+    $('.enabled', card).checked = on;
+    card.classList.toggle('cam-off', !on);
+    const online = $('.online', card);
+    online.textContent = !on ? 'Off' : c.online ? 'Online' : 'Offline';
+    online.classList.remove('text-bg-success', 'text-bg-secondary');
+    online.classList.add(on && c.online ? 'text-bg-success' : 'text-bg-secondary');
+    $('.paused', card).classList.toggle('d-none', !on || !s.paused);
+    paintMuted(card, s);
+    if (!on) $('.muted', card).classList.add('d-none');
+  },
+  // The switch applies at once, without the Save button.
+  async setEnabled(card, input) {
+    input.disabled = true;
+    try {
+      const info = await api('PUT', `/api/cameras/${encodeURIComponent(card.dataset.id)}/monitoring`, { enabled: input.checked });
+      this.paintHeader(card, info);
+      toast(info.settings.enabled ? 'Camera turned on' : 'Camera turned off');
+    } catch (e) {
+      input.checked = !input.checked;
+      toast(e.message, false);
+    }
+    input.disabled = false;
   },
   // Zone editor: drag on the frame to add a rectangle, × removes one.
   // Zones are stored in frame-relative coordinates (0..1).
@@ -722,8 +755,7 @@ const Settings = {
     if (!body.title) { toast('Enter a camera title', false); return; }
     try {
       const info = await api('PUT', `/api/cameras/${card.dataset.id}`, body);
-      $('.paused', card).classList.toggle('d-none', !info.settings.paused);
-      paintMuted(card, info.settings);
+      this.paintHeader(card, info);
       toast('Camera settings saved');
     } catch (e) { toast(e.message, false); }
   },

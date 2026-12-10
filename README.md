@@ -14,6 +14,17 @@ Telegram and/or Matrix. Everything is managed from a web UI on port **54654**.
 - Web UI built with Bootstrap 5, embedded in the binary, works on phones.
 - Login form with a password; a session lasts two weeks.
 
+**Install** on Ubuntu Server (or another Linux with systemd, x86‑64 or arm64)
+with one command; run it again later to update:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/alexeevp/observer-dvr/main/install.sh | bash
+```
+
+It downloads the latest release, verifies its checksum, asks for the web UI
+password and starts the service. Then open `http://<server-ip>:54654/`.
+Other ways are in [Installation](#installation).
+
 ![Live view with five cameras](docs/screenshots/live.jpg)
 
 ## Why Observer
@@ -185,8 +196,28 @@ in the configured chat are accepted; in Matrix, anyone in the room can mute.
 
 ## Installation
 
-There are two ways: download a release on the server, or build on your own
-machine and deploy over SSH.
+There are three ways: the install script, a manual install of a release, or
+a build on your own machine deployed over SSH.
+
+### Install script
+
+Run on the server as root or as a user with `sudo`:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/alexeevp/observer-dvr/main/install.sh | bash
+```
+
+The script ([install.sh](install.sh)) downloads the latest release for the
+server's architecture, checks it against `checksums.txt`, creates the
+`observer` user, installs the files listed below and starts the service. On
+a fresh install it asks for the web UI user name and password. If Observer
+is already installed, it only replaces the binary and the systemd unit, so
+running it again updates Observer and keeps the configuration and records.
+To install a specific version, set `OBSERVER_VERSION`:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/alexeevp/observer-dvr/main/install.sh | OBSERVER_VERSION=0.1.2 bash
+```
 
 ### From a release
 
@@ -421,6 +452,7 @@ internal/notify/     Telegram and Matrix delivery
 internal/web/        HTTP API and embedded UI (static/)
 internal/config/     configuration file and password hashing
 internal/logx/       slog handler with ALERT level and in-memory buffer
+install.sh           one-command installer run on the server
 deploy/              install/update scripts, build and deploy helpers, systemd unit
 docs/screenshots/    screenshots used in this README
 .github/workflows/   CI (vet, tests) and release builds

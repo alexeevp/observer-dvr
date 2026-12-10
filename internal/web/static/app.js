@@ -208,7 +208,7 @@ const Live = {
       $('.name', el).textContent = c.title;
       if (!$('.mon', el).dataset.busy) this.paintToggle(el, c.settings);
       $('.rec', el).classList.toggle('d-none', !c.recording || !c.online);
-      if (!c.online) this.setNoSignal(el, c.error || 'No signal');
+      if (!c.online) this.setNoSignal(el, c);
     }
     $('#live-empty').classList.toggle('d-none', this.cams.length > 0);
     grid.classList.toggle('d-none', !!this.full);
@@ -225,14 +225,24 @@ const Live = {
       $('.name', fullEl).textContent = c.title;
       if (!$('.mon', fullEl).dataset.busy) this.paintToggle(fullEl, c.settings);
       $('.rec', fullEl).classList.toggle('d-none', !c.recording || !c.online);
-      if (!c.online) this.setNoSignal(fullEl, c.error || 'No signal');
+      if (!c.online) this.setNoSignal(fullEl, c);
     } else {
       fullEl.dataset.id = '';
     }
   },
-  setNoSignal(el, text) {
+  // A network camera without a stream stays in the list until it is removed
+  // in Settings, so a phone that went to sleep is noticed.
+  setNoSignal(el, cam) {
     const ns = $('.nosignal', el);
-    ns.textContent = text;
+    const head = document.createElement('div');
+    head.textContent = cam.network ? 'No stream' : 'No signal';
+    ns.replaceChildren(head);
+    if (cam.error) {
+      const why = document.createElement('div');
+      why.className = 'why';
+      why.textContent = cam.error;
+      ns.append(why);
+    }
     ns.classList.remove('d-none');
     $('img', el).classList.add('invisible');
   },
@@ -265,7 +275,7 @@ const Live = {
           $('.rec', t.el).classList.toggle('d-none', !fr.rec);
           this.clearNoSignal(t.el);
         })
-        .catch(() => this.setNoSignal(t.el, 'No signal'))
+        .catch(() => this.setNoSignal(t.el, t.cam))
         .finally(() => { this.inflight[t.key] = false; });
     }
   },
@@ -466,6 +476,33 @@ const Records = {
 const Settings = {
   init() {
     $$('.save-settings').forEach(b => b.addEventListener('click', () => this.save()));
+    const netForm = $('#net-add');
+    const showNet = on => {
+      netForm.classList.toggle('d-none', !on);
+      $('#net-show').classList.toggle('d-none', on);
+      if (on) $('#net-url').focus();
+    };
+    $('#net-show').addEventListener('click', () => showNet(true));
+    $('#net-cancel').addEventListener('click', () => showNet(false));
+    $('#net-add-btn').addEventListener('click', async () => {
+      const body = {
+        title: $('#net-title').value.trim(),
+        url: $('#net-url').value.trim(),
+        user: $('#net-user').value.trim(),
+        password: $('#net-pass').value,
+      };
+      if (!body.url) { toast('Enter the stream URL', false); return; }
+      const b = $('#net-add-btn');
+      b.disabled = true;
+      try {
+        await api('POST', '/api/cameras', body);
+        ['#net-title', '#net-url', '#net-user', '#net-pass'].forEach(id => { $(id).value = ''; });
+        showNet(false);
+        toast('Network camera added');
+        this.load();
+      } catch (e) { toast(e.message, false); }
+      b.disabled = false;
+    });
     $('#test-alert').addEventListener('click', async () => {
       const b = $('#test-alert');
       b.disabled = true;
@@ -538,6 +575,18 @@ const Settings = {
       return t;
     }));
     fillSelect($('.res', card), (c.resolutions.length ? c.resolutions : [cur]).map(r => [r, r]), cur);
+    if (c.network) {
+      // Resolution and brightness are set on the camera itself.
+      $('.net-box', card).classList.remove('d-none');
+      $('.res-box', card).classList.add('d-none');
+      $('.bright-box', card).classList.add('d-none');
+      $('.net-url', card).value = s.url || '';
+      $('.net-user', card).value = s.user || '';
+      $('.net-pass', card).value = s.password || '';
+      const removeBtn = $('.remove-cam', card);
+      removeBtn.classList.remove('d-none');
+      removeBtn.addEventListener('click', () => this.removeCamera(card, s.title));
+    }
 
     const auto = $('.auto', card), br = $('.br', card);
     auto.id = `auto-${c.id}`;
@@ -664,12 +713,26 @@ const Settings = {
       paused: !$('.detect', card).checked,
       muted: !card._notify,
     };
+    if (card.querySelector('.net-box:not(.d-none)')) {
+      body.url = $('.net-url', card).value.trim();
+      body.user = $('.net-user', card).value.trim();
+      body.password = $('.net-pass', card).value;
+      if (!body.url) { toast('Enter the stream URL', false); return; }
+    }
     if (!body.title) { toast('Enter a camera title', false); return; }
     try {
       const info = await api('PUT', `/api/cameras/${card.dataset.id}`, body);
       $('.paused', card).classList.toggle('d-none', !info.settings.paused);
       paintMuted(card, info.settings);
       toast('Camera settings saved');
+    } catch (e) { toast(e.message, false); }
+  },
+  async removeCamera(card, title) {
+    if (!confirm(`Remove the network camera "${title}"? Its records are kept.`)) return;
+    try {
+      await api('DELETE', `/api/cameras/${card.dataset.id}`);
+      toast('Camera removed');
+      this.load();
     } catch (e) { toast(e.message, false); }
   },
   async save(quiet = false) {

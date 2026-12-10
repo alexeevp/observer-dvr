@@ -29,7 +29,7 @@ var staticFS embed.FS
 
 // secretMask is returned instead of stored secrets; posting it back keeps
 // the stored value.
-const secretMask = "********"
+const secretMask = config.SecretMask
 
 // Server is the web UI and API.
 type Server struct {
@@ -66,6 +66,8 @@ func (s *Server) Handler() http.Handler {
 
 	mux.HandleFunc("GET /api/status", s.status)
 	mux.HandleFunc("GET /api/cameras", s.listCameras)
+	mux.HandleFunc("POST /api/cameras", s.addCamera)
+	mux.HandleFunc("DELETE /api/cameras/{id}", s.removeCamera)
 	mux.HandleFunc("GET /api/cameras/{id}/snapshot", s.snapshot)
 	mux.HandleFunc("PUT /api/cameras/{id}", s.updateCamera)
 	mux.HandleFunc("PUT /api/cameras/{id}/monitoring", s.setMonitoring)
@@ -215,6 +217,39 @@ func (s *Server) updateCamera(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 	default:
 		writeJSON(w, http.StatusOK, info)
+	}
+}
+
+func (s *Server) addCamera(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Title    string `json:"title"`
+		URL      string `json:"url"`
+		User     string `json:"user"`
+		Password string `json:"password"`
+	}
+	if err := readJSON(r, &body); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	info, err := s.Cams.AddNetwork(body.Title, body.URL, body.User, body.Password)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, info)
+}
+
+func (s *Server) removeCamera(w http.ResponseWriter, r *http.Request) {
+	err := s.Cams.Remove(r.PathValue("id"))
+	switch {
+	case errors.Is(err, camera.ErrNotFound):
+		writeErr(w, http.StatusNotFound, err)
+	case errors.Is(err, camera.ErrNotNetwork):
+		writeErr(w, http.StatusBadRequest, err)
+	case err != nil:
+		writeErr(w, http.StatusInternalServerError, err)
+	default:
+		w.WriteHeader(http.StatusNoContent)
 	}
 }
 

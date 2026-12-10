@@ -5,14 +5,17 @@ package camera
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha1"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -41,6 +44,7 @@ type Info struct {
 	Device        string        `json:"device"` // stable path (by-id / by-path)
 	Node          string        `json:"node"`   // current /dev/videoN
 	Type          string        `json:"type"`
+	Network       bool          `json:"network"` // HTTP MJPEG camera added by URL
 	Online        bool          `json:"online"`
 	Error         string        `json:"error,omitempty"`
 	Format        string        `json:"format"`
@@ -55,6 +59,9 @@ type Info struct {
 
 // ErrNotFound is returned for unknown camera ids.
 var ErrNotFound = errors.New("camera not found")
+
+// ErrNotNetwork is returned when a USB camera is asked to be removed.
+var ErrNotNetwork = errors.New("only network cameras can be removed")
 
 // Manager owns all camera workers.
 type Manager struct {
@@ -73,6 +80,7 @@ type Manager struct {
 
 	wg        sync.WaitGroup
 	retention chan struct{}
+	rescan    chan chan struct{} // scan now; the channel is closed when done
 }
 
 // NewManager creates a manager. In demo mode two synthetic cameras are used
@@ -84,6 +92,7 @@ func NewManager(cfg *config.Store, recs *records.Store, n *notify.Notifier, log 
 		nonCapture: map[string]bool{},
 		warned:     map[string]bool{},
 		retention:  make(chan struct{}, 1),
+		rescan:     make(chan chan struct{}),
 	}
 }
 
@@ -111,6 +120,9 @@ func (m *Manager) Run(ctx context.Context) {
 			m.enforceRetention()
 		case <-m.retention:
 			m.enforceRetention()
+		case done := <-m.rescan:
+			m.scan(ctx)
+			close(done)
 		}
 	}
 }
@@ -128,9 +140,26 @@ func (m *Manager) enforceRetention() {
 }
 
 type devNode struct {
-	key  string // stable identifier used in the config
-	link string // stable path shown in the UI
-	node string // resolved /dev/videoN
+	key     string // stable identifier used in the config
+	link    string // stable path shown in the UI
+	node    string // resolved /dev/videoN, or the URL of a network camera
+	network bool
+}
+
+// networkPrefix starts the config key of every network camera.
+const networkPrefix = "net-"
+
+// networkCameras lists the network cameras in the config. Their node is the
+// URL, so a changed URL starts a new worker.
+func networkCameras(cfg config.Config) []devNode {
+	var out []devNode
+	for key, c := range cfg.Cameras {
+		if strings.HasPrefix(key, networkPrefix) && c.Network() {
+			out = append(out, devNode{key: key, link: c.URL, node: c.URL, network: true})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].key < out[j].key })
+	return out
 }
 
 func discover() []devNode {
@@ -173,6 +202,7 @@ func (m *Manager) scan(ctx context.Context) {
 	} else {
 		nodes = discover()
 	}
+	nodes = append(nodes, networkCameras(m.cfg.Get())...)
 	present := map[string]devNode{}
 	pairs := map[string]bool{} // key|node
 	for _, d := range nodes {
@@ -189,7 +219,11 @@ func (m *Manager) scan(ctx context.Context) {
 		if d, ok := present[key]; !ok || d.node != w.node {
 			w.stop()
 			delete(m.workers, key)
-			m.log.Info("camera disconnected", "camera", w.title(), "device", w.link)
+			if w.network {
+				m.log.Info("network camera stopped", "camera", w.title(), "url", w.link)
+			} else {
+				m.log.Info("camera disconnected", "camera", w.title(), "device", w.link)
+			}
 		}
 	}
 	m.mu.Unlock()
@@ -212,7 +246,9 @@ func (m *Manager) scan(ctx context.Context) {
 			continue
 		}
 		var info v4l2.Info
-		if m.demo {
+		if d.network {
+			info = v4l2.Info{Driver: "Network", Card: "MJPEG over HTTP", Capture: true}
+		} else if m.demo {
 			info = v4l2.Info{Driver: "demo", Card: "Synthetic camera " + d.key[len(d.key)-1:], Capture: true}
 		} else {
 			var err error
@@ -242,7 +278,11 @@ func (m *Manager) scan(ctx context.Context) {
 			defer cancel()
 			w.run(wctx)
 		}()
-		m.log.Info("camera connected", "camera", w.title(), "card", info.Card, "device", d.link, "node", d.node)
+		if d.network {
+			m.log.Info("network camera added", "camera", w.title(), "url", d.link)
+		} else {
+			m.log.Info("camera connected", "camera", w.title(), "card", info.Card, "device", d.link, "node", d.node)
+		}
 	}
 }
 
@@ -298,16 +338,33 @@ func (m *Manager) Update(id string, s config.Camera) (Info, error) {
 	if !ok {
 		return Info{}, ErrNotFound
 	}
-	s.Normalize()
-	if s.Title == "" {
-		s.Title = w.settings().Title
-	}
-	if s.Width != 0 || s.Height != 0 {
-		if !w.supportsSize(v4l2.Size{Width: s.Width, Height: s.Height}) {
-			return Info{}, fmt.Errorf("unsupported resolution %dx%d", s.Width, s.Height)
+	old := w.settings()
+	if w.network {
+		if s.Password == config.SecretMask {
+			s.Password = old.Password
+		}
+		if strings.TrimSpace(s.URL) == "" {
+			s.URL = old.URL
+		}
+		if err := config.CheckStreamURL(s.URL); err != nil {
+			return Info{}, err
 		}
 	}
-	old := w.settings()
+	s.Normalize()
+	if s.Title == "" {
+		s.Title = old.Title
+	}
+	if w.network {
+		// The resolution is chosen on the camera itself.
+		s.Width, s.Height = 0, 0
+	} else {
+		s.URL, s.User, s.Password = "", "", ""
+		if s.Width != 0 || s.Height != 0 {
+			if !w.supportsSize(v4l2.Size{Width: s.Width, Height: s.Height}) {
+				return Info{}, fmt.Errorf("unsupported resolution %dx%d", s.Width, s.Height)
+			}
+		}
+	}
 	s.MutedUntil = old.MutedUntil // owned by MuteFor and SetMonitoring
 	if err := m.cfg.Update(func(c *config.Config) {
 		cp := s
@@ -317,7 +374,8 @@ func (m *Manager) Update(id string, s config.Camera) (Info, error) {
 	}
 	w.setSettings(s)
 	switch {
-	case old.FPS != s.FPS || old.Width != s.Width || old.Height != s.Height:
+	case old.FPS != s.FPS || old.Width != s.Width || old.Height != s.Height ||
+		old.URL != s.URL || old.User != s.User || old.Password != s.Password:
 		w.requestRestart()
 		m.log.Info("camera settings changed, restarting capture", "camera", s.Title)
 	case old.AutoBrightness != s.AutoBrightness || old.Brightness != s.Brightness:
@@ -328,6 +386,69 @@ func (m *Manager) Update(id string, s config.Camera) (Info, error) {
 	}
 	m.logMonitoring(old, s)
 	return w.info(), nil
+}
+
+// AddNetwork adds a network camera that streams MJPEG over HTTP and starts
+// capturing from it.
+func (m *Manager) AddNetwork(title, rawURL, user, password string) (Info, error) {
+	if err := config.CheckStreamURL(rawURL); err != nil {
+		return Info{}, err
+	}
+	c := config.DefaultCamera(strings.TrimSpace(title))
+	c.URL, c.User, c.Password = rawURL, user, password
+	c.Normalize()
+	if c.Title == "" {
+		if u, err := url.Parse(c.URL); err == nil {
+			c.Title = u.Hostname()
+		}
+	}
+	b := make([]byte, 4)
+	_, _ = rand.Read(b)
+	key := networkPrefix + hex.EncodeToString(b)
+	if err := m.cfg.Update(func(cfg *config.Config) {
+		cp := c
+		cfg.Cameras[key] = &cp
+	}); err != nil {
+		return Info{}, err
+	}
+	m.scanNow()
+	if w, ok := m.byID(idFor(key)); ok {
+		return w.info(), nil
+	}
+	return Info{ID: idFor(key), Title: c.Title, Device: c.URL, Network: true, Settings: c}, nil
+}
+
+// Remove deletes a network camera and its settings. Its records are kept.
+func (m *Manager) Remove(id string) error {
+	w, ok := m.byID(id)
+	if !ok {
+		return ErrNotFound
+	}
+	if !w.network {
+		return ErrNotNetwork
+	}
+	if err := m.cfg.Update(func(cfg *config.Config) {
+		delete(cfg.Cameras, w.key)
+	}); err != nil {
+		return err
+	}
+	m.scanNow()
+	return nil
+}
+
+// scanNow runs a device scan on the Run goroutine and waits for it, so a
+// camera added or removed through the API is in the list right away.
+func (m *Manager) scanNow() {
+	done := make(chan struct{})
+	select {
+	case m.rescan <- done:
+	case <-time.After(5 * time.Second):
+		return // the next periodic scan picks the change up
+	}
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+	}
 }
 
 // SetMonitoring turns motion detection and motion alerts of a camera on or

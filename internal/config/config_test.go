@@ -35,3 +35,38 @@ func TestNormalizeMotion(t *testing.T) {
 		t.Fatalf("%d zones kept, want %d", len(c.Zones), MaxZones)
 	}
 }
+
+// Credentials written into a stream URL are moved to User and Password, so
+// the URL can be shown and logged.
+func TestCameraURLCredentials(t *testing.T) {
+	c := DefaultCamera("phone")
+	c.URL = " http://admin:p%40ss@192.168.1.50:8080/video "
+	c.Normalize()
+	if c.URL != "http://192.168.1.50:8080/video" || c.User != "admin" || c.Password != "p@ss" {
+		t.Fatalf("got %q %q %q", c.URL, c.User, c.Password)
+	}
+	if !c.Network() {
+		t.Fatal("not a network camera")
+	}
+
+	// Explicit credentials win over the ones in the URL.
+	c = DefaultCamera("phone")
+	c.URL, c.User, c.Password = "http://a:b@cam/video", "u", "p"
+	c.Normalize()
+	if c.URL != "http://cam/video" || c.User != "u" || c.Password != "p" {
+		t.Fatalf("got %q %q %q", c.URL, c.User, c.Password)
+	}
+}
+
+func TestCheckStreamURL(t *testing.T) {
+	for _, u := range []string{"http://192.168.1.50:8080/video", "https://cam.local/mjpg"} {
+		if err := CheckStreamURL(u); err != nil {
+			t.Errorf("%s: %v", u, err)
+		}
+	}
+	for _, u := range []string{"", "rtsp://cam/stream", "192.168.1.50:8080/video", "http:///video"} {
+		if err := CheckStreamURL(u); err == nil {
+			t.Errorf("%s: accepted", u)
+		}
+	}
+}

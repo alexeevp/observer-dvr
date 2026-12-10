@@ -1,7 +1,7 @@
 # Observer
 
 Observer is a simple **lightweight** DVR and motion monitor for USB cameras
-on Ubuntu Server: a self‑hosted surveillance (CCTV) system for a home or a
+and network MJPEG cameras (such as an old Android phone) on Ubuntu Server: a self‑hosted surveillance (CCTV) system for a home or a
 small office. It captures frames from every connected camera, detects motion, records
 each incident with a 5‑second pre‑roll and sends alerts with a snapshot to
 Telegram and/or Matrix. Everything is managed from a web UI on port **54654**.
@@ -9,6 +9,8 @@ Telegram and/or Matrix. Everything is managed from a web UI on port **54654**.
 - Single static Go binary, no cgo, no ffmpeg, no external services.
 - Cameras are hot‑pluggable: plug or unplug a camera and it appears or
   disappears within two seconds, no restart needed.
+- Network cameras that stream MJPEG over HTTP, including an old Android
+  phone with the IP Webcam app, are added by URL in the web UI.
 - Web UI built with Bootstrap 5, embedded in the binary, works on phones.
 - Login form with a password; a session lasts two weeks.
 
@@ -22,7 +24,8 @@ or OpenCV. Observer is built for one job, watching a few USB cameras on a
 small server, and does it with nothing else installed:
 
 - **One file to deploy.** A single static binary: no Python, no OpenCV, no
-  ffmpeg, no Docker, no database. Cameras are read directly through V4L2.
+  ffmpeg, no Docker, no database. USB cameras are read directly through V4L2,
+  network cameras as MJPEG over HTTP.
 - **Very low footprint.** Two cameras in demo mode use about 4.5 % of one
   CPU core and 22 MB of RAM, so an old laptop or a Celeron mini PC is
   enough.
@@ -43,7 +46,7 @@ small server, and does it with nothing else installed:
 
 | Stage | Details |
 |---|---|
-| Capture | Each camera is read directly through V4L2. MJPEG is preferred, so frames arrive already compressed and cost almost no CPU. Cameras that only offer YUYV are encoded to JPEG. The frame rate is 1–5 fps per camera. |
+| Capture | Each camera is read directly through V4L2. MJPEG is preferred, so frames arrive already compressed and cost almost no CPU. Cameras that only offer YUYV are encoded to JPEG. Network cameras send MJPEG over HTTP and are used as is. The frame rate is 1–5 fps per camera. |
 | Detection | Once a second (configurable: twice) a frame is analysed. Only the DC coefficients of the JPEG luma blocks are decoded: each is the average brightness of an 8×8 block, so a 1280×720 frame yields a 160×90 brightness map without a full decode. The map is scaled to a 160×120 grid. If **Detection zones** are set, only grid pixels inside them are compared. A pixel counts as changed when its brightness differs from the previous grid by more than **Sensitivity**, after removing the global brightness shift (the median change, so auto exposure does not trigger alerts). Motion is reported when the changed pixels reach **Motion threshold** percent of the detection area. If a camera produces a JPEG variant this fast path does not support (progressive, 12‑bit), Observer switches that camera to full decoding and logs it. Detection pauses for a few seconds after a camera starts or its brightness changes. |
 | Recording | The last 5 seconds of frames are always kept in memory. When motion starts they are written to disk together with the following frames, until there has been no motion for 5 seconds. Incidents longer than 10 minutes are split. Every frame is a separate JPEG file, so a power loss loses at most one frame. |
 | Alerts | The first frame of an incident is sent to every configured messenger. **Alert cooldown** limits alerts from one camera; incidents are still recorded during the cooldown. Every alert is also written to the log with the custom `ALERT` level, which is how alerts are visible when no messenger is configured. **Alert on web login** (on by default, needs web authentication) also sends an alert on every login to the web UI with the password (user, IP address and browser) and on failed logins, at most once per 30 minutes per address. Using an existing session sends nothing. |
@@ -107,6 +110,41 @@ Settings are stored per camera, keyed by the stable `/dev/v4l/by-id` name,
 so they survive reconnects and changes of `/dev/videoN` numbers. Two
 identical cameras without serial numbers are told apart by their USB port
 (`/dev/v4l/by-path`).
+
+### Network cameras
+
+Besides USB cameras, Observer reads MJPEG streams over HTTP
+(`multipart/x-mixed-replace`): the stream of an IP camera or of an old
+Android phone running an IP camera app. Add one in **Settings → Add network
+camera** with its stream URL and, optionally, a user and password (HTTP
+Basic authentication; credentials written into the URL are moved to these
+fields). The frames are JPEG already, so they go to motion detection and
+recording as they are, with no decoding or re‑encoding and no ffmpeg.
+RTSP and H.264 cameras are not supported.
+
+**An old Android phone as a camera.** Install
+[IP Webcam](https://play.google.com/store/apps/details?id=com.pas.webcam)
+and in its settings:
+
+1. **Video preferences**: set the resolution (1280×720 is a good choice) and
+   a quality of 60–70 %, and set **FPS limit** to the frame rate chosen in
+   Observer. The app otherwise streams 15–30 fps; Observer drops the extra
+   frames, but they still load the phone and the Wi‑Fi.
+2. **Local broadcasting → Login/password**: set them, otherwise anyone on
+   the local network can watch the camera.
+3. Start the server and add `http://<phone address>:8080/video` in Observer.
+   Give the phone a fixed address in the router.
+
+Keep the phone on a charger, turn off battery optimisation for the app so
+Android does not stop it, and if the phone allows it, limit charging to
+about 80 %: a battery kept at 100 % around the clock can swell.
+
+Resolution and brightness are set on the camera itself, so these settings
+are hidden for network cameras. A network camera that stops sending data
+for 5 seconds is reconnected every 3 seconds, like a USB camera, and shows
+as Offline with the reason until it is back. A 1280×720 stream at 2 fps
+uses about 2 Mbit/s of the network; the CPU cost is the same as for a USB
+MJPEG camera.
 
 ## Notifications
 
@@ -350,8 +388,10 @@ Other notes:
 
 - Passwords are stored as PBKDF2‑SHA256 hashes; secrets in the settings are
   never sent back to the browser.
-- `/etc/observer/config.json` holds the messenger tokens and is readable by
-  the `observer` user only (mode 0600).
+- `/etc/observer/config.json` holds the messenger tokens and the network
+  camera passwords and is readable by the `observer` user only (mode 0600).
+- Network camera streams are fetched over plain HTTP unless the URL uses
+  HTTPS, so a camera password can be read by anyone on the same network.
 - The service runs as an unprivileged user with systemd hardening (see
   `deploy/observer.service`).
 
@@ -364,6 +404,7 @@ Please report vulnerabilities privately through the repository's
 |---|---|
 | Camera is not listed | `ls -l /dev/v4l/by-id/` on the server; the log shows "cannot open video device" on permission problems. |
 | "No signal" | The camera stopped sending frames; Observer reconnects every 3 seconds. Several MJPEG cameras on one USB 2.0 controller may exceed its bandwidth: lower the resolution or use different ports. |
+| Network camera is Offline | The error under the camera title gives the reason. "access denied": check the user and password. "single picture": use the stream URL (`/video` for IP Webcam), not a snapshot URL. "no data from the camera": the phone went to sleep, lost Wi‑Fi or the app was stopped. |
 | Too many alerts | Draw detection zones around the area you care about, raise Motion threshold or Sensitivity, or the alert cooldown. |
 | No alerts | Look for `ALERT` lines in Logs. If they exist, the messenger settings are wrong; the log shows the reason. |
 
@@ -372,7 +413,7 @@ Please report vulnerabilities privately through the repository's
 ```
 cmd/observer/        entry point and CLI commands
 internal/v4l2/       minimal V4L2 capture API (ioctl, mmap)
-internal/camera/     hot-plug manager, capture workers, recorder, demo cameras
+internal/camera/     hot-plug manager, capture workers, HTTP MJPEG cameras, recorder, demo cameras
 internal/motion/     frame-difference motion detector
 internal/jpegx/      DC-only JPEG luma decoder, MJPEG repair, YUYV encoding, thumbnails
 internal/records/    on-disk incident storage and retention

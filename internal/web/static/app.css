@@ -56,10 +56,19 @@
   position: absolute;
   inset: 0;
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
+  gap: .25rem;
+  padding: 0 1rem;
+  text-align: center;
   color: #999;
   font-size: .9rem;
+}
+.nosignal .why {
+  font-size: .75rem;
+  color: #777;
+  overflow-wrap: anywhere;
 }
 .slider-wrap { min-width: 160px; }
 .slider-wrap .form-range { display: block; }

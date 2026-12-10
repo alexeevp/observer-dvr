@@ -35,6 +35,7 @@ type worker struct {
 	link    string
 	node    string
 	devInfo v4l2.Info
+	network bool // HTTP MJPEG camera configured by URL
 
 	cancel  context.CancelFunc
 	restart chan struct{}
@@ -69,7 +70,7 @@ type worker struct {
 func newWorker(m *Manager, d devNode, info v4l2.Info) *worker {
 	w := &worker{
 		m: m, id: idFor(d.key), key: d.key, link: d.link, node: d.node, devInfo: info,
-		restart: make(chan struct{}, 1),
+		restart: make(chan struct{}, 1), network: d.network,
 	}
 	title := info.Card
 	if title == "" {
@@ -137,11 +138,14 @@ func (w *worker) info() Info {
 		typ += " · " + w.devInfo.Card
 	}
 	node := w.node
-	if node == w.link {
+	if node == w.link || w.network {
 		node = ""
 	}
+	if s.Password != "" {
+		s.Password = config.SecretMask
+	}
 	return Info{
-		ID: w.id, Title: s.Title, Device: w.link, Node: node, Type: typ,
+		ID: w.id, Title: s.Title, Device: w.link, Node: node, Type: typ, Network: w.network,
 		Online: w.online, Error: w.lastErr, Format: w.format,
 		Width: w.size.Width, Height: w.size.Height, Resolutions: res,
 		HasBrightness: w.hasBrightness, LastFrame: last, Recording: w.recording.Load(), Settings: s,
@@ -152,9 +156,12 @@ func (w *worker) info() Info {
 func (w *worker) run(ctx context.Context) {
 	for {
 		var err error
-		if w.m.demo {
+		switch {
+		case w.network:
+			err = w.httpSession(ctx)
+		case w.m.demo:
 			err = w.demoSession(ctx)
-		} else {
+		default:
 			err = w.session(ctx)
 		}
 		w.rec.close()

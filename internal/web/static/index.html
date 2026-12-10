@@ -36,7 +36,7 @@ document.documentElement.dataset.bsTheme = matchMedia('(prefers-color-scheme: da
   <section id="tab-live" class="tab d-none">
     <div id="live-empty" class="text-center text-secondary py-5 d-none">
       <p class="fs-5 mb-1">No cameras connected</p>
-      <p class="small">Plug in a USB camera. It appears here within a few seconds.</p>
+      <p class="small">Plug in a USB camera, it appears here within a few seconds. Network cameras are added in Settings.</p>
     </div>
     <div id="live-grid" class="cam-grid"></div>
     <div id="live-full" class="full d-none" title="Click to return">
@@ -96,9 +96,27 @@ document.documentElement.dataset.bsTheme = matchMedia('(prefers-color-scheme: da
   </section>
 
   <section id="tab-settings" class="tab d-none">
-    <h5 class="mb-3">Cameras</h5>
+    <div class="d-flex align-items-center gap-2 mb-3">
+      <h5 class="mb-0">Cameras</h5>
+      <button type="button" id="net-show" class="btn btn-sm btn-outline-primary ms-auto">Add network camera</button>
+    </div>
+    <div id="net-add" class="card mb-3 d-none"><div class="card-body">
+      <h6>Network camera</h6>
+      <p class="small text-secondary">An MJPEG stream over HTTP: an old Android phone with the IP Webcam app (stream URL <span class="font-monospace">http://phone-ip:8080/video</span>) or an IP camera with an MJPEG stream. RTSP and H.264 cameras are not supported.</p>
+      <div class="row g-2">
+        <div class="col-lg-3"><label class="form-label small mb-1" for="net-title">Title</label><input id="net-title" class="form-control" maxlength="64" placeholder="Hall"></div>
+        <div class="col-lg-5"><label class="form-label small mb-1" for="net-url">Stream URL</label><input id="net-url" class="form-control font-monospace" placeholder="http://192.168.1.50:8080/video"></div>
+        <div class="col-lg-2"><label class="form-label small mb-1" for="net-user">User</label><input id="net-user" class="form-control" autocomplete="off"></div>
+        <div class="col-lg-2"><label class="form-label small mb-1" for="net-pass">Password</label><input id="net-pass" type="password" class="form-control" autocomplete="new-password"></div>
+      </div>
+      <div class="form-text">User and password are optional (HTTP Basic authentication). Limit the frame rate on the camera to the rate set here: extra frames are dropped but still cross the network.</div>
+      <div class="d-flex gap-2 mt-3">
+        <button type="button" id="net-add-btn" class="btn btn-primary">Add</button>
+        <button type="button" id="net-cancel" class="btn btn-outline-secondary">Cancel</button>
+      </div>
+    </div></div>
     <div id="set-cameras"></div>
-    <p id="set-nocams" class="text-secondary d-none">No cameras connected.</p>
+    <p id="set-nocams" class="text-secondary d-none">No cameras connected. Plug in a USB camera or add a network camera.</p>
 
     <h5 class="mt-4 mb-3">Notifications</h5>
     <div class="card mb-3"><div class="card-body">
@@ -218,6 +236,11 @@ document.documentElement.dataset.bsTheme = matchMedia('(prefers-color-scheme: da
         <dt class="col-sm-3 col-lg-2">Camera Type</dt><dd class="col-sm-9 col-lg-10 type"></dd>
         <dt class="col-sm-3 col-lg-2 text-danger err d-none">Error</dt><dd class="col-sm-9 col-lg-10 text-danger err err-text d-none"></dd>
       </dl>
+      <div class="row g-2 mb-3 net-box d-none">
+        <div class="col-lg-6"><label class="form-label small mb-1">Stream URL</label><input class="form-control font-monospace net-url"></div>
+        <div class="col-lg-3"><label class="form-label small mb-1">User</label><input class="form-control net-user" autocomplete="off"></div>
+        <div class="col-lg-3"><label class="form-label small mb-1">Password</label><input type="password" class="form-control net-pass" autocomplete="new-password"></div>
+      </div>
       <div class="row g-4">
         <div class="col-lg-6 d-flex flex-column gap-3">
           <div>
@@ -225,11 +248,11 @@ document.documentElement.dataset.bsTheme = matchMedia('(prefers-color-scheme: da
             <input type="range" class="form-range fps" step="1">
             <div class="d-flex justify-content-between small text-secondary fps-ticks"></div>
           </div>
-          <div>
+          <div class="res-box">
             <label class="form-label mb-1">Resolution</label>
             <select class="form-select res"></select>
           </div>
-          <div>
+          <div class="bright-box">
             <div class="form-check form-switch">
               <input class="form-check-input auto" type="checkbox">
               <label class="form-check-label">AutoBrightness</label>
@@ -281,7 +304,10 @@ document.documentElement.dataset.bsTheme = matchMedia('(prefers-color-scheme: da
           </div>
         </div>
       </div>
-      <button class="btn btn-primary mt-3 save-cam">Save</button>
+      <div class="d-flex gap-2 mt-3">
+        <button class="btn btn-primary save-cam">Save</button>
+        <button type="button" class="btn btn-outline-danger ms-auto remove-cam d-none">Remove camera</button>
+      </div>
     </div>
   </div>
 </template>

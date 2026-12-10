@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -35,6 +36,10 @@ const (
 	minZoneSize      = 0.01 // smaller zones (relative to the frame) are dropped
 )
 
+// SecretMask is shown instead of stored secrets; sending it back keeps the
+// stored value.
+const SecretMask = "********"
+
 // Camera holds per-camera settings, keyed by the stable device key.
 type Camera struct {
 	Title          string `json:"title"`
@@ -58,6 +63,12 @@ type Camera struct {
 	// Motion alerts are off until this Unix time in milliseconds; set from the
 	// mute buttons under a messenger alert. Detection and recording go on.
 	MutedUntil int64 `json:"mutedUntil,omitempty"`
+
+	// Network camera: the URL of an MJPEG stream over HTTP. Empty for USB
+	// cameras. User and Password are sent with HTTP Basic authentication.
+	URL      string `json:"url,omitempty"`
+	User     string `json:"user,omitempty"`
+	Password string `json:"password,omitempty"`
 
 	// Legacy absolute threshold in pixels of the 160x120 grid, converted to
 	// MotionPercent on load.
@@ -173,6 +184,46 @@ func (c *Camera) Normalize() {
 	if c.Width < 0 || c.Height < 0 {
 		c.Width, c.Height = 0, 0
 	}
+	c.normalizeURL()
+}
+
+// Network reports whether the camera is a network (HTTP MJPEG) camera.
+func (c Camera) Network() bool { return c.URL != "" }
+
+// normalizeURL moves credentials written into the stream URL
+// (http://user:pass@host/...) into User and Password, so the URL can be
+// shown and logged without exposing them.
+func (c *Camera) normalizeURL() {
+	c.URL = strings.TrimSpace(c.URL)
+	c.User = strings.TrimSpace(c.User)
+	if c.URL == "" {
+		return
+	}
+	u, err := url.Parse(c.URL)
+	if err != nil || u.User == nil {
+		return
+	}
+	if c.User == "" && c.Password == "" {
+		c.User = u.User.Username()
+		c.Password, _ = u.User.Password()
+	}
+	u.User = nil
+	c.URL = u.String()
+}
+
+// CheckStreamURL reports whether raw is usable as a network camera URL.
+func CheckStreamURL(raw string) error {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return fmt.Errorf("invalid URL: %w", err)
+	}
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return errors.New("the URL must start with http:// or https://")
+	}
+	if u.Host == "" {
+		return errors.New("the URL has no host")
+	}
+	return nil
 }
 
 // normalizeZones clips zones to the frame, drops tiny or broken ones and

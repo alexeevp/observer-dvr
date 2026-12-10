@@ -12,7 +12,7 @@ import (
 )
 
 const (
-	preRoll     = 5 * time.Second  // frames kept before the alert
+	preRoll     = 2 * time.Second  // frames kept before the alert
 	postRoll    = 5 * time.Second  // recording continues this long after the last motion
 	maxIncident = 10 * time.Minute // long incidents are split
 )

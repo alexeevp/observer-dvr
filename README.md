@@ -3,7 +3,7 @@
 Observer is a simple **lightweight** DVR and motion monitor for USB cameras
 and network MJPEG cameras (such as an old Android phone) on Ubuntu Server: a self‑hosted surveillance (CCTV) system for a home or a
 small office. It captures frames from every connected camera, detects motion, records
-each incident with a 5‑second pre‑roll and sends alerts with a snapshot to
+each incident with a 2‑second pre‑roll and sends alerts with a snapshot to
 Telegram and/or Matrix. Everything is managed from a web UI on port **54654**.
 
 - Single static Go binary, no cgo, no ffmpeg, no external services.
@@ -48,7 +48,7 @@ small server, and does it with nothing else installed:
 |---|---|
 | Capture | Each camera is read directly through V4L2. MJPEG is preferred, so frames arrive already compressed and cost almost no CPU. Cameras that only offer YUYV are encoded to JPEG. Network cameras send MJPEG over HTTP and are used as is. The frame rate is 1–5 fps per camera. |
 | Detection | Once a second (configurable: twice) a frame is analysed. Only the DC coefficients of the JPEG luma blocks are decoded: each is the average brightness of an 8×8 block, so a 1280×720 frame yields a 160×90 brightness map without a full decode. The map is scaled to a 160×120 grid. If **Detection zones** are set, only grid pixels inside them are compared. A pixel counts as changed when its brightness differs from the previous grid by more than **Sensitivity**, after removing the global brightness shift (the median change, so auto exposure does not trigger alerts). Motion is reported when the changed pixels reach **Motion threshold** percent of the detection area. If a camera produces a JPEG variant this fast path does not support (progressive, 12‑bit), Observer switches that camera to full decoding and logs it. Detection pauses for a few seconds after a camera starts or its brightness changes. |
-| Recording | The last 5 seconds of frames are always kept in memory. When motion starts they are written to disk together with the following frames, until there has been no motion for 5 seconds. Incidents longer than 10 minutes are split. Every frame is a separate JPEG file, so a power loss loses at most one frame. |
+| Recording | The last 2 seconds of frames are always kept in memory. When motion starts they are written to disk together with the following frames, until there has been no motion for 5 seconds. Incidents longer than 10 minutes are split. Every frame is a separate JPEG file, so a power loss loses at most one frame. |
 | Alerts | The first frame of an incident is sent to every configured messenger. **Alert cooldown** limits alerts from one camera; incidents are still recorded during the cooldown. Every alert is also written to the log with the custom `ALERT` level, which is how alerts are visible when no messenger is configured. **Alert on web login** (on by default, needs web authentication) also sends an alert on every login to the web UI with the password (user, IP address and browser) and on failed logins, at most once per 30 minutes per address. Using an existing session sends nothing. |
 | Retention | The oldest records are deleted when the total size exceeds the limit, when they are older than the configured number of days, or when less than 1 GB of disk space is left. |
 
@@ -63,7 +63,7 @@ about 60 ms on a Celeron N4000; the DC‑only analysis used by Observer is
 about 3× faster (1.9 ms on the M2) and its result matches a full decode
 within one brightness level. Frames a camera sends above the configured
 frame rate are handed back to the driver without being copied or
-processed. Memory is dominated by the 5‑second pre‑roll buffer (up to ~4 MB
+processed. Memory is dominated by the 2‑second pre‑roll buffer (up to ~1.6 MB
 per camera at 1280×720, 5 fps). Disk usage while recording is
 roughly 80–150 KB per frame at 1280×720: about 0.6 GB per hour of motion at
 2 fps and 1.5 GB per hour at 5 fps. Nothing is written while the scene is

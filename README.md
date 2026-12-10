@@ -147,6 +147,48 @@ in the configured chat are accepted; in Matrix, anyone in the room can mute.
 
 ## Installation
 
+There are two ways: download a release on the server, or build on your own
+machine and deploy over SSH.
+
+### From a release
+
+Needs only `curl` on the server: Ubuntu Server 20.04+ (or another Linux with
+systemd), x86‑64 or arm64. Pick the latest version on the
+[Releases](https://github.com/alexeevp/observer-dvr/releases) page:
+
+```bash
+VERSION=0.1.0 ARCH=amd64   # arm64 for a Raspberry Pi with a 64-bit OS or another ARM server
+curl -fsSLO https://github.com/alexeevp/observer-dvr/releases/download/v$VERSION/observer_${VERSION}_linux_$ARCH.tar.gz
+curl -fsSLO https://github.com/alexeevp/observer-dvr/releases/download/v$VERSION/checksums.txt
+sha256sum -c --ignore-missing checksums.txt
+tar -xzf observer_${VERSION}_linux_$ARCH.tar.gz
+```
+
+Install the binary, the service user and the systemd unit:
+
+```bash
+sudo install -m 0755 observer /usr/local/bin/observer
+sudo useradd --system --no-create-home --home-dir /var/lib/observer --shell /usr/sbin/nologin observer
+sudo usermod -aG video observer
+sudo install -d -o observer -g observer -m 0750 /etc/observer /var/lib/observer
+sudo install -m 0644 deploy/observer.service /etc/systemd/system/observer.service
+```
+
+Set the web UI user and password, then start the service:
+
+```bash
+read -rsp 'Web UI password: ' P; echo; printf '%s\n' "$P" | observer hash-password > /tmp/observer.hash; unset P
+sudo observer set-auth -config /etc/observer/config.json -user admin -hash-file /tmp/observer.hash && rm /tmp/observer.hash
+sudo chown observer:observer /etc/observer/config.json && sudo chmod 0600 /etc/observer/config.json
+sudo systemctl daemon-reload && sudo systemctl enable --now observer
+```
+
+To update, download the new archive, replace `/usr/local/bin/observer` with
+`sudo install -m 0755 observer /usr/local/bin/observer` and run
+`sudo systemctl restart observer`. The configuration and records are kept.
+
+### Build and deploy over SSH
+
 Requirements:
 
 - Local machine (macOS or Linux): Go 1.26+, `curl`, `openssl`, `ssh`, `scp`.
@@ -156,8 +198,8 @@ Add the server to `~/.ssh/config`, for example:
 
 ```
 Host cams
-    HostName 192.168.1.50
-    User alex
+    HostName 192.168.1.10
+    User admin
 ```
 
 Then run:
@@ -177,10 +219,12 @@ once (verified against the official checksums), runs the tests, builds a
 | `/var/lib/observer/records/` | recordings |
 | `/etc/systemd/system/observer.service` | systemd unit, runs as user `observer` in group `video` |
 
-Open `http://<server-ip>:54654/`. If `ufw` is active, allow the port:
+Open `http://<server-ip>:54654/`. Do not expose this port to the internet:
+see [Security](#security) for remote access. If `ufw` is active, allow the
+port on the local network only (adjust the subnet to yours):
 
 ```bash
-sudo ufw allow 54654/tcp
+sudo ufw allow from 192.168.0.0/16 to any port 54654 proto tcp
 ```
 
 For an ARM server, run `GOARCH=arm64 deploy/install.sh cams`.
@@ -269,6 +313,37 @@ recording on any machine, including macOS:
 go run ./cmd/observer -demo -config /tmp/observer.json -data /tmp/observer -listen 127.0.0.1:54654
 ```
 
+## Security
+
+Observer is meant for a local network. Keep its port closed to the internet:
+
+- The web UI speaks plain HTTP. On an untrusted network the password and the
+  session cookie can be intercepted.
+- Failed logins are reported to the messenger (see **Alert on web login**),
+  but they are not throttled, so a public port can be brute‑forced.
+
+To reach the cameras from outside, use one of these:
+
+- **A VPN** to your home network, such as WireGuard or Tailscale. This is the
+  simplest and safest option.
+- **A reverse proxy with TLS** (Caddy, nginx) in front of Observer, with
+  Observer listening on `127.0.0.1:54654` (set `listen` in the config or
+  pass `-listen`). Add rate limiting in the proxy if the port is public.
+- **An SSH tunnel** for occasional access:
+  `ssh -N -L 54654:127.0.0.1:54654 cams`, then open `http://localhost:54654/`.
+
+Other notes:
+
+- Passwords are stored as PBKDF2‑SHA256 hashes; secrets in the settings are
+  never sent back to the browser.
+- `/etc/observer/config.json` holds the messenger tokens and is readable by
+  the `observer` user only (mode 0600).
+- The service runs as an unprivileged user with systemd hardening (see
+  `deploy/observer.service`).
+
+Please report vulnerabilities privately through the repository's
+**Security → Report a vulnerability** form rather than in a public issue.
+
 ## Troubleshooting
 
 | Symptom | What to check |
@@ -292,6 +367,9 @@ internal/web/        HTTP API and embedded UI (static/)
 internal/config/     configuration file and password hashing
 internal/logx/       slog handler with ALERT level and in-memory buffer
 deploy/              install/update scripts, build and deploy helpers, systemd unit
+docs/screenshots/    screenshots used in this README
+.github/workflows/   CI (vet, tests) and release builds
+.goreleaser.yaml     release archives for linux/amd64 and linux/arm64
 ```
 
 Run the tests with `go test ./...`.

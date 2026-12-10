@@ -52,7 +52,8 @@ fi
 PORT=54654
 if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q "Status: active"; then
   if ! ufw status | grep -q "^$PORT"; then
-    echo "Note: ufw is active. To open the web UI run: sudo ufw allow $PORT/tcp"
+    echo "Note: ufw is active. To open the web UI on the local network run:"
+    echo "  sudo ufw allow from 192.168.0.0/16 to any port $PORT proto tcp"
   fi
 fi
 IP="$(hostname -I 2>/dev/null | awk '{print $1}')"

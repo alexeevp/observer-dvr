@@ -298,6 +298,7 @@ const Records = {
   idx: 0,
   playing: false,
   timer: null,
+  openSeq: 0,      // drops a record that arrives after a newer open or a close
   knownCams: new Map(),
 
   init() {
@@ -311,11 +312,14 @@ const Records = {
     });
     $('#rec-more').addEventListener('click', () => { this.limit += 60; this.load(); });
     $('#pl-play').addEventListener('click', () => this.toggle());
-    $('.player-frame').addEventListener('click', () => this.toggle());
+    $('.player-frame').addEventListener('click', () => this.closePlayer());
     $('#pl-prev').addEventListener('click', () => { this.pause(); this.show(this.idx - 1); });
     $('#pl-next').addEventListener('click', () => { this.pause(); this.show(this.idx + 1); });
+    // The areas lie over the picture: a click there must not close the player,
+    // even when there is no video to switch to.
+    $('#pl-prev-rec').addEventListener('click', e => { e.stopPropagation(); this.openNeighbour(-1); });
+    $('#pl-next-rec').addEventListener('click', e => { e.stopPropagation(); this.openNeighbour(1); });
     $('#pl-seek').addEventListener('input', e => { this.pause(); this.show(Number(e.target.value)); });
-    $('#pl-close').addEventListener('click', () => this.closePlayer());
     $('#pl-delete').addEventListener('click', () => this.remove());
     document.addEventListener('keydown', e => {
       if (!this.rec || current !== 'records' || e.target.matches('input, select, textarea')) return;
@@ -324,11 +328,15 @@ const Records = {
       if (e.key === 'ArrowRight') { this.pause(); this.show(this.idx + 1); }
       if (e.key === 'Escape') this.closePlayer();
     });
-    $('.player-frame img').addEventListener('load', () => this.scheduleNext());
+    $('.player-frame img').addEventListener('load', e => {
+      const { naturalWidth: w, naturalHeight: h } = e.target;
+      if (w && h) $('.player-frame .picture').style.setProperty('--ar', w / h);
+      this.scheduleNext();
+    });
   },
   enter() {
     this.load();
-    this.refreshTimer = setInterval(() => { if (!this.rec && !document.hidden) this.load(); }, 15000);
+    this.refreshTimer = setInterval(() => { if (!document.hidden) this.load(); }, 15000);
   },
   leave() {
     clearInterval(this.refreshTimer);
@@ -356,6 +364,7 @@ const Records = {
     this.fillCameraSelect();
     this.showUsage(status);
     this.renderGrid();
+    this.paintNeighbours();
     $('#rec-more').classList.toggle('d-none', list.length < this.limit);
   },
   showUsage(st) {
@@ -413,9 +422,25 @@ const Records = {
       this.showUsage(st);
     } catch { /* usage line refreshes with the next list load */ }
   },
+  // neighbour returns the listed record before (-1) or after (1) the open one
+  // in time. The list is sorted newest first.
+  neighbour(dir) {
+    const i = this.rec ? this.items.findIndex(r => r.id === this.rec.meta.id) : -1;
+    return i < 0 ? undefined : this.items[i - dir];
+  },
+  openNeighbour(dir) {
+    const r = this.neighbour(dir);
+    if (r) this.open(r.id);
+  },
+  paintNeighbours() {
+    $('#pl-prev-rec').setAttribute('aria-disabled', String(!this.neighbour(-1)));
+    $('#pl-next-rec').setAttribute('aria-disabled', String(!this.neighbour(1)));
+  },
   async open(id) {
+    const seq = ++this.openSeq;
     let data;
     try { data = await api('GET', `/api/records/${encodeURIComponent(id)}`); } catch (e) { toast(e.message, false); return; }
+    if (seq !== this.openSeq) return;
     if (!data.frames.length) { toast('This record has no frames', false); return; }
     this.rec = data;
     $('#rec-list').classList.add('d-none');
@@ -435,6 +460,9 @@ const Records = {
     this.playing = true;
     $('#pl-play').textContent = 'Pause';
     this.show(0);
+    this.paintNeighbours();
+    // The oldest listed record is open: fetch more so "previous" can go on.
+    if (!this.neighbour(-1) && this.items.length >= this.limit) { this.limit += 60; this.load(); }
   },
   url(i) { return `/api/records/${encodeURIComponent(this.rec.meta.id)}/frames/${frameName(this.rec.frames[i])}`; },
   show(i) {
@@ -474,19 +502,23 @@ const Records = {
     $('#pl-play').textContent = 'Play';
   },
   closePlayer() {
+    this.openSeq++;
     this.pause();
     this.rec = null;
     $('#rec-player').classList.add('d-none');
     $('#rec-list').classList.remove('d-none');
   },
   async remove() {
-    if (!this.rec || !confirm('Delete this record? This cannot be undone.')) return;
+    if (!this.rec) return;
+    const btn = $('#pl-delete');
+    btn.disabled = true;
     try {
       await api('DELETE', `/api/records/${encodeURIComponent(this.rec.meta.id)}`);
       toast('Record deleted');
       this.closePlayer();
       this.load();
     } catch (e) { toast(e.message, false); }
+    btn.disabled = false;
   },
 };
 

@@ -87,9 +87,11 @@ static.
   (refreshed at the camera frame rate); click again to return. With a single
   camera the full‑size view opens right away.
 - **Records** – incidents, newest first, filterable by camera and date. Click
-  a preview to play the incident at its real speed (1×–8×). The red mark on
-  the timeline is the moment of the alert. Space plays and pauses, the arrow
-  keys step frames, Esc closes the player.
+  a preview to play the incident full size at its real speed (1×–8×); click
+  the picture again or press Esc to return. The red mark on the timeline is
+  the moment of the alert. Space or the button plays and pauses, the arrow
+  keys step frames. Click the left or right edge of the picture to switch to
+  the previous or next incident.
 - **Settings** – per camera: title, device path, type, frame rate,
   AutoBrightness, brightness, resolution, motion threshold and sensitivity.
   Global: Telegram and Matrix credentials, alert cooldown, storage limits and

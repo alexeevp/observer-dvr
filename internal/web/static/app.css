@@ -30,7 +30,55 @@
 }
 .player-frame {
   height: calc(100vh - 56px - 5.5rem);
+  container-type: size;
+}
+.player-frame .ov { pointer-events: none; }
+/* Covers exactly the visible picture, without the black bars around it.
+   --ar is the aspect ratio of the frame, set when an image loads. */
+.picture {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: min(100cqw, 100cqh * var(--ar, 1.3333));
+  height: min(100cqh, 100cqw / var(--ar, 1.3333));
+  pointer-events: none;
+}
+/* Side areas that switch to the previous or next video. */
+.skip {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 10%;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  background: transparent;
+  color: #fff;
   cursor: pointer;
+  pointer-events: auto;
+  transition: background-color .15s;
+}
+.skip-prev { left: 0; }
+.skip-next { right: 0; }
+.skip svg {
+  max-width: 80%;
+  opacity: 0;
+  filter: drop-shadow(0 0 3px rgba(0, 0, 0, .8));
+  transition: opacity .15s;
+}
+.skip[aria-disabled="true"] { cursor: default; }
+.skip:focus-visible { outline: 2px solid #fff; outline-offset: -2px; }
+.skip:not([aria-disabled="true"]):focus-visible { background: rgba(255, 255, 255, .2); }
+.skip:not([aria-disabled="true"]):focus-visible svg { opacity: 1; }
+@media (hover: hover) {
+  .skip:not([aria-disabled="true"]):hover { background: rgba(255, 255, 255, .2); }
+  .skip:not([aria-disabled="true"]):hover svg { opacity: 1; }
+}
+/* Touch screens have no hover, so the icons stay faintly visible. */
+@media (hover: none) {
+  .skip:not([aria-disabled="true"]) svg { opacity: .6; }
 }
 .ov {
   position: absolute;

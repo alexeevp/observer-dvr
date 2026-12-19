@@ -13,11 +13,16 @@ import (
 
 const (
 	preRoll     = 2 * time.Second  // frames kept before the alert
-	postRoll    = 5 * time.Second  // recording continues this long after the last motion
+	quietLimit  = 30 * time.Second // an incident ends after this long without motion
+	postRoll    = 5 * time.Second  // frames kept after the last motion of an incident
 	maxIncident = 10 * time.Minute // long incidents are split
 )
 
 // recorder keeps a pre-roll ring buffer and writes incidents.
+//
+// Frames are written to disk during the whole quietLimit wait. If motion
+// resumes, the pause stays in the record; if not, the tail after postRoll is
+// deleted when the incident is closed.
 type recorder struct {
 	w          *worker
 	ring       []Frame
@@ -29,15 +34,15 @@ type recorder struct {
 }
 
 func (r *recorder) feed(f Frame, isMotion bool, changed motionLevel, title string) {
+	r.ring = append(r.ring, f)
+	cut := 0
+	for cut < len(r.ring) && f.Time.Sub(r.ring[cut].Time) > preRoll {
+		cut++
+	}
+	if cut > 0 {
+		r.ring = append(r.ring[:0], r.ring[cut:]...)
+	}
 	if r.out == nil {
-		r.ring = append(r.ring, f)
-		cut := 0
-		for cut < len(r.ring) && f.Time.Sub(r.ring[cut].Time) > preRoll {
-			cut++
-		}
-		if cut > 0 {
-			r.ring = append(r.ring[:0], r.ring[cut:]...)
-		}
 		if isMotion {
 			r.begin(f, changed, title)
 		}
@@ -56,8 +61,15 @@ func (r *recorder) feed(f Frame, isMotion bool, changed motionLevel, title strin
 			}
 		})
 	}
-	if f.Time.Sub(r.lastMotion) >= postRoll || f.Time.Sub(r.start) >= maxIncident {
+	if f.Time.Sub(r.lastMotion) >= quietLimit || f.Time.Sub(r.start) >= maxIncident {
+		// Frames trimmed from this record are the pre-roll of the next one.
+		ring, end := r.ring, r.lastMotion.Add(postRoll)
 		r.close()
+		for _, rf := range ring {
+			if rf.Time.After(end) {
+				r.ring = append(r.ring, rf)
+			}
+		}
 	}
 }
 
@@ -119,10 +131,15 @@ func (r *recorder) close() {
 		return
 	}
 	id := r.out.ID()
+	if err := r.out.Trim(r.lastMotion.Add(postRoll)); err != nil {
+		r.w.lg().Warn("cannot trim recording", "record", id, "err", err)
+	}
+	var length time.Duration
+	r.out.Update(func(m *records.Meta) { length = time.Duration(m.End-m.Start) * time.Millisecond })
 	if err := r.out.Close(); err != nil {
 		r.w.lg().Error("cannot finish recording", "record", id, "err", err)
 	} else {
-		r.w.lg().Info("recording finished", "record", id, "duration", time.Since(r.start).Round(time.Second).String())
+		r.w.lg().Info("recording finished", "record", id, "duration", length.Round(time.Second).String())
 	}
 	r.out = nil
 	r.w.recording.Store(false)

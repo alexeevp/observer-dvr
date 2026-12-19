@@ -347,6 +347,36 @@ func (w *Writer) Add(t time.Time, jpeg []byte) error {
 	return nil
 }
 
+// Trim deletes the frames captured after end.
+func (w *Writer) Trim(end time.Time) error {
+	last := end.UnixMilli()
+	w.s.mu.Lock()
+	done := w.meta.End <= last
+	w.s.mu.Unlock()
+	if done {
+		return nil
+	}
+	frames, _ := w.s.scanFrames(w.meta.ID)
+	var firstErr error
+	for _, ms := range frames {
+		if ms <= last {
+			continue
+		}
+		if err := os.Remove(filepath.Join(w.dir, FrameName(ms))); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	// Recount from disk, so that the metadata is right even after an error.
+	frames, size := w.s.scanFrames(w.meta.ID)
+	w.s.mu.Lock()
+	w.meta.Frames, w.meta.Bytes = len(frames), size
+	if len(frames) > 0 {
+		w.meta.Start, w.meta.End = frames[0], frames[len(frames)-1]
+	}
+	w.s.mu.Unlock()
+	return firstErr
+}
+
 // SetThumb writes the preview image.
 func (w *Writer) SetThumb(jpeg []byte) error {
 	return os.WriteFile(filepath.Join(w.dir, "thumb.jpg"), jpeg, 0o640)

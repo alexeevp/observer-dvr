@@ -35,6 +35,15 @@ func TestRecorderPausesAndTail(t *testing.T) {
 	for s := 0; s <= 70; s++ { // one frame per second
 		w.rec.feed(Frame{Time: base.Add(time.Duration(s) * time.Second), JPEG: []byte{1, 2, 3}},
 			motion[s], motionLevel{}, "test")
+		if s == 60 { // 25 seconds into the pause: the tail is not listed yet
+			_, frames, err := recs.Get(recs.List("", 0, 0, 1)[0].ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if last := base.Add(40 * time.Second).UnixMilli(); len(frames) != 33 || frames[32] != last {
+				t.Fatalf("record in progress lists %d frames, want 33 up to second 40", len(frames))
+			}
+		}
 	}
 	w.rec.close() // the camera stops 4 seconds after the last motion
 

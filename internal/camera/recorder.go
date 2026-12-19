@@ -54,6 +54,7 @@ func (r *recorder) feed(f Frame, isMotion bool, changed motionLevel, title strin
 	}
 	if isMotion {
 		r.lastMotion = f.Time
+		r.out.Keep(f.Time.Add(postRoll))
 		r.out.Update(func(m *records.Meta) {
 			if changed.Percent > m.PeakPercent {
 				m.PeakPercent = changed.Percent
@@ -88,6 +89,7 @@ func (r *recorder) begin(f Frame, changed motionLevel, title string) {
 		return
 	}
 	r.out = out
+	out.Keep(f.Time.Add(postRoll))
 	r.writeErr = false
 	w.recording.Store(true)
 	for _, rf := range r.ring {
@@ -131,7 +133,7 @@ func (r *recorder) close() {
 		return
 	}
 	id := r.out.ID()
-	if err := r.out.Trim(r.lastMotion.Add(postRoll)); err != nil {
+	if err := r.out.Trim(); err != nil {
 		r.w.lg().Warn("cannot trim recording", "record", id, "err", err)
 	}
 	var length time.Duration

@@ -39,6 +39,10 @@ type Meta struct {
 	// Peak changed share of the detection area, percent.
 	PeakPercent float64 `json:"peakPercent,omitempty"`
 	Done        bool    `json:"done"`
+
+	// Frames after this time (Unix ms, 0 = none) are deleted when the incident
+	// ends, unless motion resumes. Set only while recording.
+	keepUntil int64
 }
 
 var (
@@ -164,7 +168,9 @@ func (s *Store) List(cameraID string, from, to int64, limit int) []Meta {
 	return out
 }
 
-// Get returns an incident and its frame timestamps.
+// Get returns an incident and its frame timestamps. For an incident still
+// being recorded, frames that may yet be trimmed are left out: a player that
+// got them would be left with a tail of deleted frames.
 func (s *Store) Get(id string) (Meta, []int64, error) {
 	s.mu.Lock()
 	m, ok := s.items[id]
@@ -177,6 +183,11 @@ func (s *Store) Get(id string) (Meta, []int64, error) {
 		return Meta{}, nil, os.ErrNotExist
 	}
 	frames, _ := s.scanFrames(id)
+	if !cp.Done && cp.keepUntil > 0 {
+		n := sort.Search(len(frames), func(i int) bool { return frames[i] > cp.keepUntil })
+		frames = frames[:n]
+		cp.End = min(cp.End, cp.keepUntil)
+	}
 	return cp, frames, nil
 }
 
@@ -347,11 +358,18 @@ func (w *Writer) Add(t time.Time, jpeg []byte) error {
 	return nil
 }
 
-// Trim deletes the frames captured after end.
-func (w *Writer) Trim(end time.Time) error {
-	last := end.UnixMilli()
+// Keep marks the frames captured up to end as staying in the incident.
+func (w *Writer) Keep(end time.Time) {
 	w.s.mu.Lock()
-	done := w.meta.End <= last
+	w.meta.keepUntil = end.UnixMilli()
+	w.s.mu.Unlock()
+}
+
+// Trim deletes the frames captured after the time set by Keep.
+func (w *Writer) Trim() error {
+	w.s.mu.Lock()
+	last := w.meta.keepUntil
+	done := last == 0 || w.meta.End <= last
 	w.s.mu.Unlock()
 	if done {
 		return nil
